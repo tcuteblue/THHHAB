@@ -2620,8 +2620,10 @@ ${deleteErr.message || deleteErr}`); return false; }
       const saveBtn = document.getElementById('saveEditBtn');
       if (saveBtn && saveBtn.disabled) return;
       const newCategory = String(document.getElementById('editCategoryInput').value || '').trim();
-      const newDetail = String(document.getElementById('editDetailInput').value || '').trim();
+      const rawDetail = String(document.getElementById('editDetailInput').value || '').trim();
       const newAmount = String(document.getElementById('editAmountInput').value == null ? '' : document.getElementById('editAmountInput').value).trim();
+      const originalForAmount = diffLocalEditTarget.originalRecord;
+      const newDetail = syncEditedDetailAmount(rawDetail, originalForAmount.category, newCategory, originalForAmount.amount, newAmount);
       if (!newCategory || !newDetail) { alert('請填寫項目說明並選擇分類；金額可以留白。'); return; }
       if (await hasPendingMutations(currentLedger)) {
         alert('目前有待補傳或待核對的操作，無法安全修改本機資料。');
@@ -3250,6 +3252,37 @@ ${deleteErr.message || deleteErr}`); return false; }
       if (recordFilterHasRun) renderFilteredRecords(false);
     }
 
+    // 一般支出的「項目說明」尾端會附帶金額（例如：2026/12/02 午餐 100元）。
+    // 編輯金額時同步更新這段文字，避免試算表金額已變更、項目說明卻仍顯示舊金額。
+    function syncEditedDetailAmount(detail, oldCategory, newCategory, oldAmount, newAmount) {
+      let text = String(detail == null ? '' : detail).trim();
+      const isGeneralExpense = category => !['固定支出', '收入'].includes(String(category || '').trim());
+      const oldIsGeneral = isGeneralExpense(oldCategory);
+      const newIsGeneral = isGeneralExpense(newCategory);
+      const cleanAmount = value => {
+        const raw = String(value == null ? '' : value).trim().replace(/,/g, '').replace(/元$/, '').replace(/^NT\$/i, '').replace(/^\$/, '').trim();
+        if (!raw) return '';
+        const number = Number(raw);
+        return Number.isFinite(number) ? String(number) : raw;
+      };
+
+      // 舊分類為一般支出時，移除系統原先附加的舊金額尾碼。
+      if (oldIsGeneral) {
+        const oldAmountText = cleanAmount(oldAmount);
+        if (oldAmountText) {
+          const oldSuffix = oldAmountText + '元';
+          if (text.endsWith(oldSuffix)) text = text.slice(0, -oldSuffix.length).trimEnd();
+        }
+      }
+
+      // 新分類為一般支出時，依新金額重新附加尾碼；金額留白則不附加。
+      if (newIsGeneral) {
+        const newAmountText = cleanAmount(newAmount);
+        if (newAmountText) text = text.replace(/\s+$/, '') + (text ? ' ' : '') + newAmountText + '元';
+      }
+      return text;
+    }
+
     function openEditModal(itemStr) {
       const i = JSON.parse(decodeURIComponent(itemStr));
       document.getElementById('editMonth').value = i.month || '';
@@ -3303,7 +3336,9 @@ ${deleteErr.message || deleteErr}`); return false; }
         newDetail: document.getElementById('editDetailInput').value,
         newAmount: document.getElementById('editAmountInput').value
       };
-      d.newDetail = String(d.newDetail || '').trim();
+      d.newDetail = syncEditedDetailAmount(
+        String(d.newDetail || '').trim(), d.oldCategory, d.newCategory, d.oldAmount, d.newAmount
+      );
       d.newAmount = String(d.newAmount == null ? '' : d.newAmount).trim();
       if (!d.newDetail || !d.newCategory) return alert('請填寫項目說明並選擇分類；金額可以先留白。');
 
