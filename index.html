@@ -648,6 +648,30 @@
     const MUTATION_DB_NAME = 'household-ledger-mutation-queue-v1';
     const MUTATION_STORE_NAME = 'pendingMutations';
     let mutationFlushPromises = {};
+    // 僅針對傳輸中斷／回應遺失的 pending 操作做漸進重試；unknown／failed 絕不自動重送。
+    const mutationRetryDelays = [5000, 10000, 20000, 40000, 80000, 120000];
+    const mutationRetryStates = {};
+
+    function clearMutationRetry(ledgerName) {
+      const state = mutationRetryStates[ledgerName];
+      if (state && state.timer) clearTimeout(state.timer);
+      delete mutationRetryStates[ledgerName];
+    }
+
+    async function scheduleMutationRetry(ledgerName) {
+      if (!navigator.onLine) return;
+      const pending = (await getPendingMutations(ledgerName)).some(item => item.status === 'pending');
+      if (!pending) { clearMutationRetry(ledgerName); return; }
+      let state = mutationRetryStates[ledgerName];
+      if (!state) state = mutationRetryStates[ledgerName] = { attempt: 0, timer: null };
+      if (state.timer) return;
+      const delay = mutationRetryDelays[Math.min(state.attempt, mutationRetryDelays.length - 1)];
+      state.attempt = Math.min(state.attempt + 1, mutationRetryDelays.length - 1);
+      state.timer = setTimeout(() => {
+        state.timer = null;
+        if (navigator.onLine) flushPendingMutations(ledgerName, { silent: true });
+      }, delay);
+    }
 
     function openMutationQueueDB() {
       return new Promise((resolve, reject) => {
@@ -902,6 +926,7 @@
               if (result && result.status === 'success') {
                 await deletePendingMutation(item.id);
                 await markLocalMutationSynced(item.id, ledgerName);
+                clearMutationRetry(ledgerName);
                 completed++;
                 continue;
               }
@@ -919,6 +944,9 @@
               // 網路錯誤或回應遺失：保留同一個 mutationId，下次必須重送相同 ID。
               await updatePendingMutation(item.id, { status: 'pending', lastError: err.message || String(err) });
               stoppedReason = err.message || '網路連線中斷';
+              // 網路仍顯示在線但請求逾時／回應遺失時，使用相同 mutationId 漸進重試。
+              // 若伺服器其實已完成，GAS 冪等紀錄會回傳原結果，不會重複新增。
+              await scheduleMutationRetry(ledgerName);
               break;
             }
           }
