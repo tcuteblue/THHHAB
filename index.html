@@ -4412,7 +4412,7 @@ async function flushEmbeddedTicketPendingTransactions() {
         }
       }
       return embeddedTicketLastCloudRefreshSucceeded === true;
-    } catch (e) { console.warn('電子票證交易仍待雲端補傳：', e); return false; }
+    } catch (e) { console.warn('電子票證交易仍待雲端補傳：', e); embeddedTicketRecordSyncFailure(e && e.message ? e.message : e); return false; }
   })();
   let result = false;
   try { result = await embeddedTicketSyncPromise; }
@@ -4444,6 +4444,7 @@ function embeddedTicketEnsureModal() {
     #embedded-ticket-pay-modal .etp-actions{display:flex;gap:9px;margin-top:14px}
     #embedded-ticket-pay-modal .etp-actions button{flex:1;border:0;border-radius:11px;padding:13px 10px;font-size:15px;font-weight:800;cursor:pointer}
     #embedded-ticket-pay-modal .etp-cancel{background:#e2e8f0;color:#334155}
+    #embedded-ticket-pay-modal .etp-cancel-request{background:#fff1f2;color:#be123c;border:1px solid #fecdd3}
     #embedded-ticket-pay-modal .etp-confirm{background:#2563eb;color:#fff}
     #embedded-ticket-pay-modal .etp-confirm:disabled{opacity:.45;cursor:not-allowed}
     #embedded-ticket-queue-badge{position:fixed;z-index:100400;right:14px;bottom:calc(18px + env(safe-area-inset-bottom));max-width:min(86vw,360px);border:0;border-radius:999px;background:#1d4ed8;color:#fff;padding:11px 16px;font-size:13px;font-weight:800;box-shadow:0 5px 20px rgba(15,23,42,.24);display:none;cursor:pointer}
@@ -4463,7 +4464,7 @@ function embeddedTicketEnsureModal() {
     <label class="etp-label" for="etp-memo">電子票證交易備註（可修改）</label>
     <input class="etp-memo" id="etp-memo" type="text" maxlength="300" />
     <div class="etp-status" id="etp-stale-note">餘額為本機最後保存的帳面餘額；離線時不代表雲端即時餘額。</div>
-    <div class="etp-actions"><button type="button" class="etp-cancel" id="etp-cancel">暫時關閉</button><button type="button" class="etp-confirm" id="etp-confirm" disabled>確認扣款</button></div>
+    <div class="etp-actions"><button type="button" class="etp-cancel" id="etp-cancel">暫時關閉</button><button type="button" class="etp-cancel-request" id="etp-cancel-request">取消這筆交接</button><button type="button" class="etp-confirm" id="etp-confirm" disabled>確認扣款</button></div>
   </div>`;
   document.body.appendChild(root);
   const badge = document.createElement('button');
@@ -4479,8 +4480,82 @@ function embeddedTicketEnsureModal() {
     try { embeddedTicketUpdateQueueRequest(embeddedTicketRequest.requestId, { ticketDate: selected, ticketTimeZone: 'Asia/Taipei' }); } catch (e) { embeddedTicketShowNotice('扣款日期暫存失敗；確認扣款時會再次嘗試保存，請勿在保存成功前關閉程式。'); }
   });
   root.querySelector('#etp-cancel').addEventListener('click', embeddedTicketCancelCurrent);
+  root.querySelector('#etp-cancel-request').addEventListener('click', embeddedTicketCancelPendingRequest);
   root.querySelector('#etp-confirm').addEventListener('click', embeddedTicketConfirmCurrent);
 }
+function embeddedTicketRecordSyncFailure(message) {
+  try { const q=embeddedTicketReadQueue(); let changed=false; q.forEach(item=>{ if(item && ['local-commit-prepared','completed-local'].includes(String(item.status||''))){item.lastSyncError=String(message||'同步失敗，原因未提供').slice(0,300);item.lastSyncFailedAt=new Date().toISOString();changed=true;} }); if(changed)embeddedTicketWriteQueue(q); } catch(e) { console.warn('保存電子票證同步失敗原因失敗：',e); }
+}
+function embeddedTicketEscapeText(value) { return String(value == null ? '' : value); }
+function embeddedTicketStatusLabel(status) {
+  return ({'pending-select':'等待選卡／尚未扣款','local-commit-prepared':'扣款保存確認中','completed-local':'已在本機扣款，等待雲端同步','needs-review':'需要人工核對','cancelled':'已取消交接'})[String(status || '')] || '狀態待確認';
+}
+function embeddedTicketOpenQueueDetails() {
+  let modal = document.getElementById('embedded-ticket-queue-details');
+  if (!modal) {
+    modal = document.createElement('div'); modal.id = 'embedded-ticket-queue-details';
+    modal.style.cssText = 'position:fixed;inset:0;z-index:12000;background:rgba(15,23,42,.58);display:flex;align-items:center;justify-content:center;padding:14px;';
+    const panel = document.createElement('div'); panel.id = 'embedded-ticket-queue-details-panel';
+    panel.style.cssText = 'width:min(620px,100%);max-height:88vh;overflow:auto;background:#f8fafc;border-radius:18px;padding:16px;box-shadow:0 18px 60px rgba(0,0,0,.28);';
+    modal.appendChild(panel); document.body.appendChild(modal);
+    modal.addEventListener('click', e => { if (e.target === modal) modal.remove(); });
+  }
+  const panel = modal.querySelector('#embedded-ticket-queue-details-panel');
+  panel.replaceChildren();
+  const heading = document.createElement('div'); heading.style.cssText='display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px;';
+  const title = document.createElement('strong'); title.textContent='電子票證交接與同步明細'; title.style.fontSize='19px';
+  const close = document.createElement('button'); close.type='button'; close.textContent='關閉'; close.style.cssText='border:0;border-radius:10px;padding:9px 13px;background:#e2e8f0;font-weight:800;'; close.onclick=()=>modal.remove();
+  heading.append(title,close); panel.appendChild(heading);
+  const items = embeddedTicketReadQueue().slice().sort((a,b)=>String(b.createdAt||'').localeCompare(String(a.createdAt||'')));
+  if (!items.length) { const empty=document.createElement('p'); empty.textContent='目前沒有電子票證交接待辦。'; panel.appendChild(empty); return; }
+  const snapshot=embeddedTicketReadSnapshot();
+  items.forEach(item=>{
+    if (!item) return;
+    const card=document.createElement('section'); card.style.cssText='background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:13px;margin:10px 0;';
+    const top=document.createElement('div'); top.style.cssText='display:flex;justify-content:space-between;gap:8px;align-items:center;';
+    const amount=document.createElement('strong'); amount.textContent='NT$ '+Number(item.amount||0).toLocaleString('zh-TW'); amount.style.fontSize='20px';
+    const status=document.createElement('span'); status.textContent=embeddedTicketStatusLabel(item.status); status.style.cssText='font-size:12px;font-weight:800;color:'+(item.status==='needs-review'?'#b45309':item.status==='cancelled'?'#64748b':'#0369a1')+';';
+    top.append(amount,status); card.appendChild(top);
+    const meta=document.createElement('div'); meta.style.cssText='font-size:13px;color:#64748b;margin-top:5px;white-space:pre-wrap;';
+    meta.textContent=[item.date||'日期未記錄',item.sourceApp||EMBEDDED_TICKET_SOURCE_APP,item.memo||'（沒有項目說明）',item.cardName?'卡片：'+item.cardName:''].join(' ・ '); card.appendChild(meta);
+    const rid=String(item.requestId||'');
+    const localFound=!!((snapshot?.transactions||[]).some(tx=>tx&&(String(tx.externalRequestId||'')===rid||String(tx.externalTopupForRequestId||'')===rid)));
+    const check=document.createElement('div'); check.style.cssText='font-size:13px;line-height:1.6;margin-top:8px;color:#334155;';
+    check.textContent='本機對應交易：'+(localFound?'找到':'未找到')+'；雲端對應交易：'+(navigator.onLine?'點選「檢查同步狀態」查詢':'目前離線，尚未查詢'); card.appendChild(check);
+    const failureText=item.needsReviewReason||item.lastSyncError||item.cancelReason; if (failureText) { const reason=document.createElement('div'); reason.textContent=(item.needsReviewReason?'需要核對原因：':item.lastSyncError?'最近同步失敗原因：':'取消說明：')+failureText; reason.style.cssText='margin-top:8px;padding:9px;background:#fff7ed;border-radius:9px;color:#9a3412;font-size:13px;white-space:pre-wrap;'; card.appendChild(reason); }
+    const actions=document.createElement('div'); actions.style.cssText='display:flex;flex-wrap:wrap;gap:7px;margin-top:11px;';
+    const addAction=(label,fn,primary=false)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.style.cssText='border:0;border-radius:9px;padding:9px 11px;font-weight:800;background:'+(primary?'#dbeafe':'#e2e8f0')+';color:#1e293b;';b.onclick=fn;actions.appendChild(b);};
+    if (item.status==='pending-select') addAction('繼續選卡',()=>{modal.remove();openEmbeddedTicketPayment(item,false);},true);
+    if (['local-commit-prepared','completed-local'].includes(String(item.status||''))) addAction('重新同步',async()=>{const ok=await flushEmbeddedTicketPendingTransactions();embeddedTicketShowNotice(ok?'已完成可確認交易的同步。':'同步尚未完成，資料仍保留在本機。');embeddedTicketOpenQueueDetails();},true);
+    if (['pending-select','needs-review'].includes(String(item.status||''))) addAction(item.status==='needs-review'?'核對未扣款並取消':'取消這筆交接',()=>embeddedTicketCancelQueueItem(rid,modal),false);
+    if (item.status==='needs-review') addAction('檢查同步狀態',async()=>{try{if(!navigator.onLine)throw new Error('目前離線，無法查詢雲端。');const cloud=await embeddedTicketPostGas({action:'transit_cloud_restore'},8000);const data=typeof cloud.data==='string'?JSON.parse(cloud.data):cloud.data;const found=!!((data?.transactions||[]).some(tx=>tx&&(String(tx.externalRequestId||'')===rid||String(tx.externalTopupForRequestId||'')===rid)));check.textContent='本機對應交易：'+(localFound?'找到':'未找到')+'；雲端對應交易：'+(found?'找到':'未找到');if(found)embeddedTicketShowNotice('雲端已找到對應交易，不能取消；請使用重新同步或查看交易。');else embeddedTicketShowNotice('雲端目前未找到對應交易；若確定未扣款，可使用「核對未扣款並取消」。');}catch(e){embeddedTicketShowNotice('查詢失敗：'+e.message);}},false);
+    card.appendChild(actions); panel.appendChild(card);
+  });
+}
+async function embeddedTicketCancelQueueItem(requestId, modal) {
+  const queue=embeddedTicketReadQueue(); const item=queue.find(x=>x&&String(x.requestId||'')===String(requestId));
+  if(!item)return;
+  if(!['pending-select','needs-review'].includes(String(item.status||''))) { embeddedTicketShowNotice('這筆交接已進入扣款處理階段，不能直接取消。'); return; }
+  const snap=embeddedTicketReadSnapshot();
+  const localFound=!!((snap?.transactions||[]).some(tx=>tx&&(String(tx.externalRequestId||'')===requestId||String(tx.externalTopupForRequestId||'')===requestId)));
+  if(localFound){embeddedTicketShowNotice('本機已找到對應扣款／儲值交易，不能取消交接。');return;}
+  if(item.status==='needs-review') {
+    if(!navigator.onLine){embeddedTicketShowNotice('這筆資料需要核對雲端；請恢復網路後再取消。');return;}
+    try { const cloud=await embeddedTicketPostGas({action:'transit_cloud_restore'},8000); const data=typeof cloud.data==='string'?JSON.parse(cloud.data):cloud.data;
+      const cloudFound=!!((data?.transactions||[]).some(tx=>tx&&(String(tx.externalRequestId||'')===requestId||String(tx.externalTopupForRequestId||'')===requestId)));
+      if(cloudFound){embeddedTicketShowNotice('雲端已找到對應交易，為避免重複扣款或資料不一致，不能取消。');return;}
+    } catch(e){embeddedTicketShowNotice('雲端核對失敗，尚不能安全取消：'+e.message);return;}
+  }
+  const prompt=item.status==='needs-review'?'本機及雲端目前都找不到這筆交接的扣款／儲值交易。請確認你當時沒有選卡、沒有執行扣款。\n\n確定將這筆交接標記為已取消？原帳本支出會保留。':'確定取消這筆尚未選卡的電子票證交接？原帳本支出會保留。';
+  if(!confirm(prompt))return;
+  const idx=queue.findIndex(x=>x&&String(x.requestId||'')===requestId); if(idx<0)return;
+  queue[idx]={...queue[idx],status:'cancelled',cancelledAt:new Date().toISOString(),cancelReason:'使用者確認未執行電子票證扣款'};
+  embeddedTicketWriteQueue(queue);
+  embeddedTicketMarkSourceRecordStatus(item,'cancelled','');
+  embeddedTicketShowNotice('已取消電子票證交接；原帳本支出保留，沒有執行扣款。');
+  if(modal)modal.remove(); embeddedTicketOpenQueueDetails();
+}
+
 function embeddedTicketRenderQueueBadge() {
   const badge = document.getElementById('embedded-ticket-queue-badge');
   if (!badge) return;
@@ -4492,24 +4567,7 @@ function embeddedTicketRenderQueueBadge() {
   badge.style.display = count ? 'block' : 'none';
   badge.textContent = needSelect ? `💳 待選卡扣款 ${needSelect} 筆` : needReview ? `⚠️ 電子票證需核對 ${needReview} 筆` : `☁️ 電子票證待同步 ${needSync} 筆`;
 }
-async function embeddedTicketHandleQueueBadge() {
-  const items = embeddedTicketReadQueue();
-  const pending = items.find(x => x.status === 'pending-select');
-  if (pending) return openEmbeddedTicketPayment(pending, false);
-  // 有需人工核對的舊請求時，仍先允許其他正常交易補傳，不讓單一孤立佇列阻塞整個同步流程。
-  const hasSync = items.some(x => ['local-commit-prepared', 'completed-local'].includes(String(x.status || '')));
-  if (hasSync) {
-    embeddedTicketShowNotice('正在補傳可安全確認的電子票證交易…');
-    const ok = await flushEmbeddedTicketPendingTransactions();
-    if (!ok) embeddedTicketShowNotice('部分電子票證交易仍保存在本機，恢復網路後會再補傳。');
-  }
-  const reviewItems = items.filter(x => x.status === 'needs-review');
-  if (reviewItems.length) {
-    embeddedTicketShowNotice('有 ' + reviewItems.length + ' 筆交接資料缺少可安全復原的交易，或卡片餘額不一致。系統已停止自動重試，沒有再次扣款；請先保留這筆交接，不要清除本機資料，並核對卡片餘額及交易紀錄。');
-    return;
-  }
-  if (hasSync) embeddedTicketShowNotice('電子票證交易已完成雲端核對。');
-}
+async function embeddedTicketHandleQueueBadge() { embeddedTicketOpenQueueDetails(); }
 
 function embeddedTicketShowNotice(message) {
   try {
@@ -4747,6 +4805,23 @@ async function embeddedTicketConfirmCurrent() {
   setTimeout(() => flushEmbeddedTicketPendingTransactions(), 300);
   if (request.openLinePayAfterTicket === true) setTimeout(() => { window.location.href = 'https://line.me/R/pay/'; }, 250);
 }
+function embeddedTicketCancelPendingRequest() {
+  if (!embeddedTicketRequest || !embeddedTicketRequest.requestId) return embeddedTicketCloseModal();
+  const request = embeddedTicketRequest;
+  const queued = embeddedTicketReadQueue().find(item => String(item.requestId) === String(request.requestId));
+  if (!queued || queued.status !== 'pending-select') { embeddedTicketShowNotice('這筆交接已不在待選卡狀態，請至交接明細核對。'); return; }
+  const snapshot = embeddedTicketReadSnapshot();
+  const found = (snapshot?.transactions || []).some(tx => tx && (String(tx.externalRequestId || '') === String(request.requestId) || String(tx.externalTopupForRequestId || '') === String(request.requestId)));
+  if (found) { embeddedTicketShowNotice('已找到對應票證交易，不能取消。'); return; }
+  if (!confirm('確定取消這筆尚未選卡的電子票證交接？\n\n只會取消交接，原本的帳目支出會保留，不會執行扣款。')) return;
+  const next = embeddedTicketReadQueue().map(item => String(item.requestId) === String(request.requestId) ? { ...item, status: 'cancelled', cancelledAt: new Date().toISOString(), cancelReason: '使用者取消尚未執行的交接' } : item);
+  embeddedTicketWriteQueue(next);
+  embeddedTicketMarkSourceRecordStatus(request, 'cancelled', '');
+  embeddedTicketCloseModal();
+  embeddedTicketShowNotice('已取消這筆交接；原帳目支出保留，沒有執行扣款。');
+  embeddedTicketRenderQueueBadge();
+}
+
 function embeddedTicketCancelCurrent() {
   if (!embeddedTicketRequest) return embeddedTicketCloseModal();
   // 取消只代表暫時離開選卡畫面，不刪除本機請求；使用者可稍後從浮動按鈕繼續。
