@@ -150,44 +150,23 @@
     .record-action-icon { position: static; display: inline-block; transform: none; width: auto; text-align: center; font-size: 19px; line-height: 1; pointer-events: none; }
     .settings-modal-card { max-height: 85vh; overflow-y: auto; }
 
-    /* 計算機固定在畫面底部；開啟時由程式同步上移編輯視窗，確保金額欄露出。 */
-    .calc-modal-overlay {
-      position: fixed; left: 0; right: 0; top: auto; bottom: 0;
-      width: auto; height: min(52vh, 420px); min-height: 300px;
-      padding: 0; margin: 0;
-      display: none; justify-content: center; align-items: stretch;
-      background: transparent; backdrop-filter: none; -webkit-backdrop-filter: none;
-      overflow: hidden; z-index: 4000;
+    /* 金額計算機固定在底部，使用家用雲帳本既有的灰藍、橘、紅與綠色系。 */
+    #amountCalculatorDock {
+      position:fixed; left:50%; bottom:0; transform:translateX(-50%); width:min(540px,100%); box-sizing:border-box;
+      display:none; z-index:100500; padding:8px 12px calc(8px + env(safe-area-inset-bottom,0px));
+      background:linear-gradient(180deg,#F8FAFC 0%,#EEF2F6 52%,#E6EBF1 100%); border:1px solid #C7D0DA; border-bottom:0;
+      border-radius:18px 18px 0 0; box-shadow:0 -7px 24px rgba(35,50,70,.24),inset 0 1px 0 rgba(255,255,255,.95);
     }
-    .calc-modal-overlay .calc-modal-card {
-      width: 100%; max-width: 450px; height: 100%; max-height: 100%; margin: 0;
-      box-sizing: border-box; border-radius: 18px 18px 0 0;
-      /* 以極淡灰階漸層搭配清楚細邊框，讓計算機面板和頁面背景有層次區隔。 */
-      background: linear-gradient(180deg, #F8FAFC 0%, #EEF2F6 52%, #E6EBF1 100%);
-      border: 1px solid #C7D0DA; border-bottom: 0;
-      padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px));
-      display: flex; flex-direction: column; gap: 8px;
-      overflow-y: auto; overscroll-behavior: contain;
-      box-shadow: 0 -7px 24px rgba(35, 50, 70, 0.24), inset 0 1px 0 rgba(255,255,255,0.95);
-      animation: calcSheetUp 0.22s ease-out;
-    }
-    @keyframes calcSheetUp { from { transform: translateY(24px); opacity: 0.9; } to { transform: translateY(0); opacity: 1; } }
-    .calc-modal-card .modal-title { flex: 0 0 auto; font-size: 20px; margin: 0; line-height: 1.25; }
-    .calc-grid-new { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: repeat(5, minmax(34px, 1fr)); gap: 8px; flex: 1 0 250px; min-height: 250px; }
-    .key { background: #f8f9fa; color: #333; font-size: clamp(20px, 3.2vh, 28px); font-weight: bold; padding: 0; min-width: 0; min-height: 0; width: 100%; height: 100%; box-sizing: border-box; border: 1px solid #ddd; border-radius: 8px; cursor: pointer; transition: 0.1s; margin-top: 0; }
-    .key:active { background: #e2e6ea; transform: scale(0.97); }
-    .key-op-math { background: #FFF3E0; color: #E65100; border-color: #FFE0B2; }
-    .key-op-del { background: #FFEBEE; color: #C62828; border-color: #FFCDD2; }
-    .key-act { background: #E8F5E9; color: #2E7D32; border-color: #C8E6C9; font-size: 20px; }
-    .key-act.is-calc { background: #007AFF; color: white; border-color: #007AFF; font-size: 28px; }
-    #calcDisplay { background: linear-gradient(180deg, #FFFFFF 0%, #F6F8FA 100%); border: 1px solid #CAD3DD; box-shadow: inset 0 1px 3px rgba(40,55,75,0.08); padding: 9px 12px; text-align: right; font-size: clamp(24px, 4vh, 32px); font-weight: bold; border-radius: 8px; margin: 0; flex: 0 0 auto; min-height: 38px; word-break: break-all; color: #333; overflow-x: auto; white-space: nowrap; }
-    @media (max-height: 620px) {
-      .calc-modal-overlay { height: min(58vh, 360px); min-height: 270px; }
-      .calc-modal-overlay .calc-modal-card { padding-top: 8px; gap: 6px; }
-      .calc-modal-card .modal-title { font-size: 18px; }
-      .calc-grid-new { gap: 5px; min-height: 210px; flex-basis: 210px; grid-template-rows: repeat(5, minmax(30px, 1fr)); }
-      .calc-modal-card #calcDisplay { padding: 6px 10px; min-height: 32px; }
-    }
+    #amountCalculatorDock .calc-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); grid-template-rows:repeat(5,40px); gap:5px; }
+    #amountCalculatorDock .calc-key { width:100%; height:100%; min-width:0; margin:0; padding:0; background:#F8F9FA; color:#333; border:1px solid #D5DCE5; border-radius:9px; box-shadow:0 2px 0 #D5DCE5; font-size:20px; font-weight:800; touch-action:manipulation; -webkit-tap-highlight-color:transparent; }
+    #amountCalculatorDock .calc-key:active { background:#E2E6EA; transform:translateY(1px); box-shadow:none; }
+    #amountCalculatorDock .calc-key.operator { background:#FFF3E0; color:#E65100; border-color:#FFE0B2; }
+    #amountCalculatorDock .calc-key.utility { background:#FFEBEE; color:#C62828; border-color:#FFCDD2; }
+    #amountCalculatorDock .calc-key.equals { grid-column:4; grid-row:4 / span 2; background:#E8F5E9; color:#2E7D32; border-color:#C8E6C9; font-size:17px; white-space:nowrap; }
+    #amountCalculatorDock .calc-key.equals.is-calc { background:#007AFF; color:#fff; border-color:#007AFF; font-size:22px; }
+    #editModal .modal-card { transition:transform .22s ease; }
+    @media(max-height:700px){ #amountCalculatorDock .calc-grid{grid-template-rows:repeat(5,35px);gap:4px;} #amountCalculatorDock .calc-key{font-size:18px;} #amountCalculatorDock .calc-key.equals{font-size:15px;} #amountCalculatorDock .calc-key.equals.is-calc{font-size:20px;} }
+    @media(max-width:420px){ #amountCalculatorDock{padding-left:9px;padding-right:9px;} }
     @media (max-width: 360px) {
       .card { padding: 15px; }
       .tab { font-size: 14px; padding: 11px 2px; }
@@ -457,38 +436,27 @@
     </div>
   </div>
 
-  <div class="modal-overlay calc-modal-overlay" id="calcModal" aria-modal="true" role="dialog" aria-label="金額計算機">
-    <div class="modal-card calc-modal-card">
-      <div class="modal-title">🧮 計算機</div>
-      <div id="calcDisplay">0</div>
-      
-      <!-- 終極版：附帶四則運算、歸零、倒退的計算機鍵盤 -->
-      <div class="calc-grid-new">
-          <button class="key key-op-del" onclick="kp('clear')">C</button>
-          <button class="key key-op-math" onclick="kp('÷')">÷</button>
-          <button class="key key-op-math" onclick="kp('×')">×</button>
-          <button class="key key-op-del" onclick="kp('del')">⌫</button>
-          
-          <button class="key" onclick="kp('7')">7</button>
-          <button class="key" onclick="kp('8')">8</button>
-          <button class="key" onclick="kp('9')">9</button>
-          <button class="key key-op-math" onclick="kp('-')">-</button>
-          
-          <button class="key" onclick="kp('4')">4</button>
-          <button class="key" onclick="kp('5')">5</button>
-          <button class="key" onclick="kp('6')">6</button>
-          <button class="key key-op-math" onclick="kp('+')">+</button>
-          
-          <button class="key" onclick="kp('1')">1</button>
-          <button class="key" onclick="kp('2')">2</button>
-          <button class="key" onclick="kp('3')">3</button>
-          <button class="key key-act" id="kp-btn-done" style="grid-row: span 2;" onclick="handleKeypadDone()">完成</button>
-          
-          <button class="key" onclick="kp('00')">00</button>
-          <button class="key" onclick="kp('0')">0</button>
-          <button class="key" onclick="kp('.')">.</button>
-      </div>
-
+  <div id="amountCalculatorDock" role="region" aria-label="金額計算機">
+    <div class="calc-grid">
+      <button type="button" class="calc-key operator" onclick="portableAmountCalculatorPress('÷')">÷</button>
+      <button type="button" class="calc-key operator" onclick="portableAmountCalculatorPress('×')">×</button>
+      <button type="button" class="calc-key operator" onclick="portableAmountCalculatorPress('-')">−</button>
+      <button type="button" class="calc-key operator" onclick="portableAmountCalculatorPress('+')">＋</button>
+      <button type="button" class="calc-key" onclick="portableAmountCalculatorPress('7')">7</button>
+      <button type="button" class="calc-key" onclick="portableAmountCalculatorPress('8')">8</button>
+      <button type="button" class="calc-key" onclick="portableAmountCalculatorPress('9')">9</button>
+      <button type="button" class="calc-key utility" onclick="portableAmountCalculatorPress('C')">C</button>
+      <button type="button" class="calc-key" onclick="portableAmountCalculatorPress('4')">4</button>
+      <button type="button" class="calc-key" onclick="portableAmountCalculatorPress('5')">5</button>
+      <button type="button" class="calc-key" onclick="portableAmountCalculatorPress('6')">6</button>
+      <button type="button" class="calc-key utility" onclick="portableAmountCalculatorPress('⌫')">⌫</button>
+      <button type="button" class="calc-key" onclick="portableAmountCalculatorPress('1')">1</button>
+      <button type="button" class="calc-key" onclick="portableAmountCalculatorPress('2')">2</button>
+      <button type="button" class="calc-key" onclick="portableAmountCalculatorPress('3')">3</button>
+      <button type="button" class="calc-key equals" id="amountCalculatorDone" onclick="portableAmountCalculatorDone()">完成</button>
+      <button type="button" class="calc-key" onclick="portableAmountCalculatorPress('00')">00</button>
+      <button type="button" class="calc-key" onclick="portableAmountCalculatorPress('0')">0</button>
+      <button type="button" class="calc-key" onclick="portableAmountCalculatorPress('.')">.</button>
     </div>
   </div>
 
@@ -1525,6 +1493,7 @@
     }
 
     async function submitData() {
+      if (calculatorActiveInput) return alert('請先按計算機的「完成」再新增帳目。');
       const btn = document.getElementById('submitDataBtn');
       if (btn && btn.disabled) return;
       const openLinePayAfterAdd = !!document.getElementById('openLinePayAfterAdd')?.checked;
@@ -3311,6 +3280,7 @@ ${deleteErr.message || deleteErr}`); return false; }
       editModal.style.display = 'flex';
     }
     function closeEditModal() {
+      if (calculatorActiveInput) closeCalcModal(true);
       const editModal = document.getElementById('editModal');
       const editCard = editModal.querySelector('.modal-card');
       if (editCard) editCard.style.removeProperty('transform');
@@ -3326,6 +3296,7 @@ ${deleteErr.message || deleteErr}`); return false; }
       editModal.style.display = 'none';
     }
     async function saveEditRecord() {
+      if (calculatorActiveInput) return alert('請先按計算機的「完成」再儲存修改。');
       if (diffLocalEditTarget) {
         await saveDiffLocalEditRecord();
         return;
@@ -3496,193 +3467,185 @@ ${deleteErr.message || deleteErr}`); return false; }
     function loadQuickTags() { const tags = (localStorage.getItem(getStoreKey('myCustomTags')) || defaultTags).split(',').filter(t=>t.trim()!==''); document.getElementById('quickTagsContainer').innerHTML = tags.map(tag => `<span onclick="document.getElementById('itemInput').value='${tag} ';document.getElementById('itemInput').focus();">✨ ${tag}</span>`).join(''); }
     function updateDatalist() { if (!localLedgerData) return; const uniqueItems = new Set(); localLedgerData.filter(i=>i.category!=="系統彙總").forEach(item => { let cleanName = item.detail.trim().replace(/^(\d{2,3}\/)?\d{1,2}\/\d{1,2}\s*/, '').replace(/[\s\-$]*(NT\$?\vert{}\$)?\d+(?:\.\d+)?[元\s]*$/i, '').trim(); if (cleanName) uniqueItems.add(cleanName); }); document.getElementById('historySuggestions').innerHTML = Array.from(uniqueItems).map(v => `<option value="${v}">`).join(''); }
 
-    // ======== 🧮 終極防呆計算機核心 ========
-    let kpStr = '0';
-    let isCalculating = false;
-    let calcTargetInput = 'amountInput';
+    // ======== 🧮 可移植金額計算機 ========
+    let calculatorExpression = '';
+    let calculatorEvaluated = false;
+    let calculatorActiveInput = null;
+    let calculatorOriginalValue = '';
+    let calculatorShiftedCard = null;
 
+    function hasCalculatorBinaryOperator(expr) {
+      return /(?:\d|\.)[+\-×÷*/]/.test(String(expr || ''));
+    }
+    function normalizeCalculatorExpression(value) {
+      return String(value == null ? '' : value).replace(/,/g,'').replace(/\s+/g,'').replace(/−/g,'-').replace(/\*/g,'×').replace(/\//g,'÷');
+    }
+    function evaluateCalculatorExpression(source) {
+      const text = normalizeCalculatorExpression(source).replace(/×/g,'*').replace(/÷/g,'/');
+      if (!text) return null;
+      if (text.length > 120) throw new Error('算式太長，請分段計算。');
+      const tokens = text.match(/(?:\d+\.?\d*|\.\d+)|[+\-*/]/g) || [];
+      if (tokens.join('') !== text) throw new Error('請使用數字及加、減、乘、除運算。');
+      let index = 0;
+      const peek = () => tokens[index];
+      const take = () => tokens[index++];
+      function primary() {
+        const token = take();
+        if (token === undefined || !/^(?:\d+\.?\d*|\.\d+)$/.test(token)) throw new Error('請輸入完整算式。');
+        const n = Number(token);
+        if (!Number.isFinite(n)) throw new Error('數字格式不正確。');
+        return n;
+      }
+      function unary() {
+        if (peek() === '+') { take(); return unary(); }
+        if (peek() === '-') { take(); return -unary(); }
+        return primary();
+      }
+      function term() {
+        let value = unary();
+        while (peek() === '*' || peek() === '/') {
+          const op = take(), right = unary();
+          if (op === '/' && right === 0) throw new Error('除數不能為 0。');
+          value = op === '*' ? value * right : value / right;
+        }
+        return value;
+      }
+      function sum() {
+        let value = term();
+        while (peek() === '+' || peek() === '-') {
+          const op = take(), right = term();
+          value = op === '+' ? value + right : value - right;
+        }
+        return value;
+      }
+      const result = sum();
+      if (index !== tokens.length) throw new Error('算式格式不正確。');
+      if (!Number.isFinite(result)) throw new Error('計算結果超出可處理範圍。');
+      return Math.round((result + Number.EPSILON) * 100) / 100;
+    }
+    function updateCalculatorTarget() {
+      if (!calculatorActiveInput || !calculatorActiveInput.isConnected) return;
+      calculatorActiveInput.value = calculatorExpression.replace(/([+\-×÷])/g,' $1 ').trim();
+      const done = document.getElementById('amountCalculatorDone');
+      const waitingForEquals = hasCalculatorBinaryOperator(calculatorExpression) && !calculatorEvaluated;
+      if (done) {
+        done.textContent = waitingForEquals ? '＝' : '完成';
+        done.classList.toggle('is-calc', waitingForEquals);
+      }
+      calculatorActiveInput.scrollLeft = calculatorActiveInput.scrollWidth;
+    }
+    function positionHouseholdEditCard() {
+      if (!calculatorActiveInput) return;
+      const editModal = document.getElementById('editModal');
+      if (!editModal || !editModal.contains(calculatorActiveInput)) return;
+      const card = editModal.querySelector('.modal-card');
+      const dock = document.getElementById('amountCalculatorDock');
+      if (!card || !dock) return;
+      const inputRect = calculatorActiveInput.getBoundingClientRect();
+      const dockTop = dock.getBoundingClientRect().top;
+      const cardTop = card.getBoundingClientRect().top;
+      const safeTop = 10;
+      let shift = Math.max(0, inputRect.bottom + 10 - dockTop);
+      shift = Math.min(shift, Math.max(0, cardTop - safeTop));
+      if (shift > 0) {
+        calculatorShiftedCard = card;
+        card.style.transform = `translateY(-${Math.ceil(shift)}px)`;
+      } else {
+        card.style.removeProperty('transform');
+        calculatorShiftedCard = card;
+      }
+    }
     function openCalcModal(tId = 'amountInput') {
-        calcTargetInput = tId;
-        const modal = document.getElementById('calcModal');
-        const target = document.getElementById(calcTargetInput);
-        const editModal = document.getElementById('editModal');
-        const editCard = editModal ? editModal.querySelector('.modal-card') : null;
-        let editCardShifted = false;
-
-        // 只有從「編輯帳目」視窗開啟計算機時，才依計算機面板高度上移整個視窗。
-        // 一般新增帳目的計算機維持原本操作，不影響其他欄位或版面。
-        if (target && editModal && editCard && editModal.style.display === 'flex' && editModal.contains(target)) {
-            const viewportHeight = window.innerHeight || document.documentElement.clientHeight;
-            const shortScreen = viewportHeight <= 620;
-            const panelHeight = Math.max(
-                shortScreen ? 270 : 300,
-                Math.min(viewportHeight * (shortScreen ? 0.58 : 0.52), shortScreen ? 360 : 420)
-            );
-            const panelTop = viewportHeight - panelHeight;
-            const targetRect = target.getBoundingClientRect();
-            const allowedBottom = panelTop - 8;
-            let shiftUp = Math.max(0, targetRect.bottom - allowedBottom);
-            // 不讓編輯視窗頂端被推到畫面外；正常版面下，金額欄可完整留在計算機上方。
-            shiftUp = Math.min(shiftUp, Math.max(0, targetRect.top - 8));
-            if (shiftUp > 0) {
-                editCard.style.transform = `translateY(-${Math.ceil(shiftUp)}px)`;
-                editCardShifted = true;
-            } else {
-                editCard.style.removeProperty('transform');
-            }
-        }
-
-        const showCalculator = () => {
-            modal.style.display = 'flex';
-            kpStr = target ? (target.value || '0') : '0';
-            checkCalcStatus();
-            updateAmtUI();
-        };
-        // 先讓編輯視窗完成上移，再顯示底部計算機，避免面板動畫期間遮住金額欄。
-        if (editCardShifted) {
-            requestAnimationFrame(() => setTimeout(showCalculator, 230));
-        } else {
-            requestAnimationFrame(showCalculator);
-        }
+      const target = document.getElementById(tId);
+      if (!target || target.disabled) return;
+      const existingDock = document.getElementById('amountCalculatorDock');
+      if (calculatorActiveInput === target && existingDock && existingDock.style.display === 'block') return;
+      if (calculatorActiveInput) closeCalcModal(true);
+      calculatorActiveInput = target;
+      calculatorOriginalValue = String(target.value == null ? '' : target.value);
+      calculatorExpression = normalizeCalculatorExpression(calculatorOriginalValue);
+      calculatorEvaluated = false;
+      const dock = document.getElementById('amountCalculatorDock');
+      if (dock) dock.style.display = 'block';
+      updateCalculatorTarget();
+      requestAnimationFrame(positionHouseholdEditCard);
     }
-
-    function closeCalcModal() {
-        const modal = document.getElementById('calcModal');
-        modal.style.display = 'none';
-        const editModal = document.getElementById('editModal');
-        const editCard = editModal ? editModal.querySelector('.modal-card') : null;
-        if (editCard) editCard.style.removeProperty('transform');
+    function closeCalcModal(restoreOriginal = true) {
+      if (restoreOriginal && calculatorActiveInput && calculatorActiveInput.isConnected) {
+        calculatorActiveInput.value = calculatorOriginalValue;
+      }
+      const dock = document.getElementById('amountCalculatorDock');
+      if (dock) dock.style.display = 'none';
+      if (calculatorShiftedCard) calculatorShiftedCard.style.removeProperty('transform');
+      calculatorShiftedCard = null;
+      calculatorActiveInput = null;
+      calculatorOriginalValue = '';
+      calculatorExpression = '';
+      calculatorEvaluated = false;
     }
-
-    function formatCalcDisplay(str) {
-        return str.replace(/\+/g, ' + ').replace(/-/g, ' - ').replace(/×/g, ' × ').replace(/÷/g, ' ÷ ');
+    function portableAmountCalculatorPress(key) {
+      if (!calculatorActiveInput) return;
+      const operators = ['+','-','×','÷'];
+      if (key === 'C') {
+        calculatorExpression = '';
+        calculatorEvaluated = false;
+      } else if (key === '⌫') {
+        calculatorExpression = calculatorExpression.slice(0,-1);
+        calculatorEvaluated = false;
+      } else if (operators.includes(key)) {
+        calculatorEvaluated = false;
+        const last = calculatorExpression.slice(-1);
+        if (!calculatorExpression && key === '-') calculatorExpression = '-';
+        else if (operators.includes(last)) {
+          if (key === '-' && ['+','×','÷'].includes(last)) calculatorExpression += '-';
+          else calculatorExpression = calculatorExpression.slice(0,-1) + key;
+        } else if (last === '.') calculatorExpression += '0' + key;
+        else if (calculatorExpression.length < 120) calculatorExpression += key;
+      } else if (key === '.') {
+        if (calculatorEvaluated) { calculatorExpression = ''; calculatorEvaluated = false; }
+        const current = calculatorExpression.split(/[+\-×÷]/).pop() || '';
+        if (!current.includes('.')) calculatorExpression += current === '' ? '0.' : '.';
+      } else {
+        if (calculatorEvaluated) { calculatorExpression = ''; calculatorEvaluated = false; }
+        const current = calculatorExpression.split(/[+\-×÷]/).pop() || '';
+        if (current === '0' && key !== '0' && key !== '00') calculatorExpression = calculatorExpression.slice(0,-1) + key;
+        else if (calculatorExpression.length < 120) calculatorExpression += key;
+      }
+      updateCalculatorTarget();
     }
-
-    function checkCalcStatus() {
-        const btnDone = document.getElementById('kp-btn-done');
-        // 只要偵測到運算符號，就將按鈕切換成「=」
-        if (/[\+\-×÷]/.test(kpStr)) {
-            isCalculating = true;
-            btnDone.innerHTML = '=';
-            btnDone.classList.add('is-calc');
-        } else {
-            isCalculating = false;
-            btnDone.innerHTML = '完成';
-            btnDone.classList.remove('is-calc');
+    function portableAmountCalculatorDone() {
+      if (!calculatorActiveInput) return;
+      try {
+        if (hasCalculatorBinaryOperator(calculatorExpression) && !calculatorEvaluated) {
+          const result = evaluateCalculatorExpression(calculatorExpression);
+          if (result === null) throw new Error('請先輸入算式。');
+          calculatorExpression = String(result);
+          calculatorEvaluated = true;
+          updateCalculatorTarget();
+          return;
         }
+        const result = calculatorExpression.trim() === '' ? '' : evaluateCalculatorExpression(calculatorExpression);
+        const minAttr = calculatorActiveInput.getAttribute('min');
+        const min = minAttr == null || minAttr === '' ? 0 : Number(minAttr);
+        if (result !== '' && (result === null || !Number.isFinite(result) || result < min)) throw new Error(`金額不可小於 ${min}。`);
+        const input = calculatorActiveInput;
+        input.value = result === '' ? '' : String(result);
+        input.dispatchEvent(new Event('input',{bubbles:true}));
+        input.dispatchEvent(new Event('change',{bubbles:true}));
+        closeCalcModal(false);
+      } catch (error) {
+        alert(error.message || '無法計算，請檢查算式。');
+      }
     }
-
-    function updateAmtUI() {
-        let displayStr = formatCalcDisplay(kpStr);
-        let amtBox = document.getElementById('calcDisplay');
-        if (!isCalculating && !kpStr.includes('.')) {
-            amtBox.innerText = kpStr ? Number(kpStr).toLocaleString() : '0';
-        } else {
-            amtBox.innerText = displayStr;
-        }
-        amtBox.scrollLeft = amtBox.scrollWidth; // 數字太長時自動滾動到最右邊
-    }
-
-    function kp(v) {
-        // 1. 歸零鍵 (C)
-        if(v === 'clear') {
-            kpStr = '0';
-        } 
-        // 2. 倒退鍵 (⌫)
-        else if(v === 'del') {
-            if (kpStr.length > 1) {
-                kpStr = kpStr.slice(0, -1);
-            } else {
-                kpStr = '0';
-            }
-        }
-        // 3. 運算符號 (+, -, ×, ÷)
-        else if (['+', '-', '×', '÷'].includes(v)) {
-            const lastChar = kpStr.slice(-1);
-            if (['+', '-', '×', '÷'].includes(lastChar)) {
-                // 如果最後已經是運算符，直接替換 (例如 5+ 變 5-)
-                kpStr = kpStr.slice(0, -1) + v;
-            } else if (lastChar === '.') {
-                // 如果最後是小數點，先補 0 再加運算符 (例如 5. 變 5.0+)
-                kpStr += '0' + v;
-            } else {
-                kpStr += v;
-            }
-        }
-        // 4. 小數點 (.) 防呆
-        else if (v === '.') {
-            const parts = kpStr.split(/[\+\-×÷]/);
-            const currentPart = parts[parts.length - 1];
-            if (!currentPart.includes('.')) {
-                if (currentPart === '') {
-                    kpStr += '0.'; // 運算符號後直接按小數點，補 0
-                } else {
-                    kpStr += '.';
-                }
-            }
-        }
-        // 5. 數字鍵 (0-9, 00)
-        else {
-            const parts = kpStr.split(/[\+\-×÷]/);
-            const currentPart = parts[parts.length - 1];
-            
-            // 避免出現 "05" 這種無效數字開頭
-            if (currentPart === '0') {
-                if (v !== '0' && v !== '00') {
-                    kpStr = kpStr.slice(0, -1) + v; // 用新數字替換 0
-                }
-            } else {
-                if(kpStr.length < 30) kpStr += v; 
-            }
-        }
-        
-        checkCalcStatus();
-        updateAmtUI();
-    }
-
-    function doCalculate() {
-        try {
-            // 將顯示的符號轉成電腦可計算的符號
-            let evalStr = kpStr.replace(/×/g, '*').replace(/÷/g, '/');
-            
-            // 如果最後一個字元是運算符號，自動截掉 (例如 "50+" 會被當成 "50" 算)
-            if (/[\+\-\*\/]$/.test(evalStr)) {
-                evalStr = evalStr.slice(0, -1);
-            }
-            
-            // 執行四則運算
-            let result = eval(evalStr);
-            
-            if (!isFinite(result) || isNaN(result)) {
-                alert('無效算式');
-                return false;
-            }
-            
-            // 完美解決 JS 常見的浮點數誤差 (例如 0.1 + 0.2 變成 0.30000000004)
-            result = Math.round(result * 100) / 100;
-            
-            // 防止算出負數金額
-            if (result < 0) result = 0;
-            
-            kpStr = result.toString();
-            checkCalcStatus();
-            updateAmtUI();
-            return true;
-        } catch (e) {
-            alert('算式格式錯誤');
-            return false;
-        }
-    }
-
-    function handleKeypadDone() {
-        if (isCalculating) {
-            doCalculate(); // 算式狀態下，點擊只會計算出結果，不會關閉鍵盤
-        } else {
-            // 單純數字狀態下，點擊完成會寫入 input 並關閉鍵盤
-            document.getElementById(calcTargetInput).value = kpStr;
-            closeCalcModal(); 
-        }
-    }
+    document.addEventListener('focusin', event => {
+      if (!calculatorActiveInput) return;
+      if (event.target === calculatorActiveInput) return;
+      if (event.target.closest && event.target.closest('#amountCalculatorDock')) return;
+      if (event.target.matches && event.target.matches('input,select,textarea')) closeCalcModal(true);
+    });
+    window.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && calculatorActiveInput) { event.preventDefault(); closeCalcModal(true); }
+    });
 
     // ======== 📊 圖表智慧引擎 ========
     function setChartMode(mode) {
