@@ -221,6 +221,8 @@
       </label>
 
       <button id="submitDataBtn" type="button" onclick="submitData()">新增帳目</button>
+      <div id="addMutationStatus" role="status" aria-live="polite" aria-atomic="true" style="display:none;margin-top:12px;padding:12px 13px;border-radius:10px;font-size:14px;line-height:1.6;white-space:pre-line;overflow-wrap:anywhere;"></div>
+      <p style="margin:8px 2px 0;color:#7A8491;font-size:12px;line-height:1.5;">新增帳目會先保存到這台裝置，再自動同步到雲端試算表；上方會顯示目前保存及同步狀態。</p>
 
     </div>
 
@@ -971,6 +973,114 @@
       catch (err) { return true; }
     }
 
+    // 記帳頁同步提示只更新最新一次新增操作，避免較早的背景請求覆蓋較新的結果。
+    let latestAddMutationStatusToken = 0;
+    function beginAddMutationStatus() {
+      latestAddMutationStatusToken += 1;
+      return latestAddMutationStatusToken;
+    }
+    function setAddMutationStatus(message, tone = 'info', token = latestAddMutationStatusToken) {
+      if (token !== latestAddMutationStatusToken) return;
+      const el = document.getElementById('addMutationStatus');
+      if (!el) return;
+      const palette = {
+        busy:    { background: '#EFF6FF', color: '#1756A9', border: '#BFDBFE' },
+        pending: { background: '#FFF7E6', color: '#8A4B08', border: '#F5D08A' },
+        success: { background: '#E8F5E9', color: '#256B36', border: '#B7DDBD' },
+        warning: { background: '#FFF4E5', color: '#8A4B08', border: '#F2C078' },
+        error:   { background: '#FEECEC', color: '#B42318', border: '#F5B7B7' },
+        info:    { background: '#F3F7FC', color: '#35506B', border: '#D9E3EF' }
+      };
+      const colors = palette[tone] || palette.info;
+      el.textContent = message;
+      el.style.display = 'block';
+      el.style.background = colors.background;
+      el.style.color = colors.color;
+      el.style.border = '1px solid ' + colors.border;
+    }
+
+    async function updateAddMutationStatusFromQueue(mutationId, ledgerName, token, flushResult) {
+      if (token !== latestAddMutationStatusToken) return;
+      try {
+        const queue = await getPendingMutations(ledgerName);
+        if (token !== latestAddMutationStatusToken) return;
+        const item = queue.find(entry => entry.id === mutationId);
+        if (!item) {
+          setAddMutationStatus('✅ 本機保存成功，雲端已確認同步完成。', 'success', token);
+          return;
+        }
+        if (item.status === 'failed') {
+          setAddMutationStatus(`❌ 雲端明確拒絕這筆帳目，系統已執行本機回復處理。
+原因：${item.lastError || '雲端未接受這筆操作'}
+請查看設定頁面的待同步帳目，確認本機資料後再繼續，不要直接重複新增。`, 'error', token);
+          return;
+        }
+        if (item.status === 'unknown') {
+          setAddMutationStatus('⚠️ 本機已保存，但雲端操作結果不明。為避免重複記帳，系統已暫停自動重送。\n請到「設定 → 雲端資料同步」核對這筆帳目，確認前不要重複新增。', 'warning', token);
+          return;
+        }
+        const offline = !navigator.onLine || (flushResult && /沒有網路/.test(flushResult.stoppedReason || ''));
+        const reason = item.lastError ? '\n目前狀況：' + item.lastError : '';
+        setAddMutationStatus(
+          offline
+            ? '✅ 本機保存成功；目前沒有網路，尚未確認雲端同步。已安全排入自動補傳，網路恢復後會繼續傳送。請勿重複新增。' + reason
+            : '✅ 本機保存成功；雲端尚未回覆確認，這筆資料仍在待補傳佇列，系統會使用同一個操作識別碼自動重試。請勿重複新增。' + reason,
+          'pending', token
+        );
+      } catch (err) {
+        setAddMutationStatus('✅ 本機保存成功；目前無法讀取雲端同步狀態。待同步操作仍保留，請稍後到設定頁確認，不要重複新增。', 'warning', token);
+      }
+    }
+
+    function makeMutationRecordKey(record) {
+      if (!record) return '';
+      return JSON.stringify([
+        String(record.month || '').trim(), String(record.category || '').trim(),
+        String(record.detail || '').trim(), String(record.amount == null ? '' : record.amount).replace(/,/g, '').trim()
+      ]);
+    }
+
+    function pendingMutationTouchesRecord(mutation, record) {
+      if (!mutation || !record) return false;
+      if (record._pendingMutationId && String(record._pendingMutationId) === String(mutation.id)) return true;
+      const targetKey = makeMutationRecordKey(record);
+      if (!targetKey) return false;
+      const payload = mutation.payload || {};
+      const candidate = (month, category, detail, amount) => makeMutationRecordKey({ month, category, detail, amount });
+      if (mutation.action === 'edit') {
+        if (candidate(payload.month, payload.oldCategory, payload.oldDetail, payload.oldAmount) === targetKey) return true;
+        if (candidate(payload.month, payload.newCategory, payload.newDetail, payload.newAmount) === targetKey) return true;
+        if (mutation.rollback && mutation.rollback.oldRecord && makeMutationRecordKey(mutation.rollback.oldRecord) === targetKey) return true;
+      } else if (mutation.action === 'delete') {
+        if (candidate(payload.month, payload.category, payload.detail, payload.amount) === targetKey) return true;
+        if (mutation.rollback && mutation.rollback.record && makeMutationRecordKey(mutation.rollback.record) === targetKey) return true;
+      } else if (mutation.action === 'add') {
+        const parts = String(payload.date || '').split('-').map(Number);
+        if (parts.length === 3 && parts.every(Number.isFinite) && parts[0] > 1911 && parts[1] >= 1 && parts[1] <= 12 && parts[2] >= 1 && parts[2] <= 31) {
+          const [year, month, day] = parts;
+          const rocYear = year - 1911;
+          const monthText = `${rocYear}年 ${month}月`;
+          const category = String(payload.category || '').trim();
+          const amount = String(payload.amount == null ? '' : payload.amount).trim();
+          const item = String(payload.item || '').trim();
+          const prefix = `${rocYear}/${String(month).padStart(2, '0')}/${String(day).padStart(2, '0')}`;
+          const detail = (category === '固定支出' || category === '收入') ? item : `${prefix} ${item}${amount ? ` ${amount}元` : ''}`;
+          if (candidate(monthText, category, detail, amount) === targetKey) return true;
+        }
+      }
+      return false;
+    }
+
+    async function hasPendingMutationConflict(ledgerName, targetRecord) {
+      try {
+        const items = await getPendingMutations(ledgerName);
+        return items.some(item => item.status === 'pending' && pendingMutationTouchesRecord(item, targetRecord));
+      } catch (err) {
+        console.warn('檢查同一筆帳目的待同步衝突失敗：', err);
+        return true;
+      }
+    }
+
     window.addEventListener('online', () => { flushPendingMutations(currentLedger, { silent: true }); });
     window.addEventListener('pageshow', () => { flushPendingMutations(currentLedger, { silent: true }); });
     window.addEventListener('focus', () => { flushPendingMutations(currentLedger, { silent: true }); });
@@ -1500,6 +1610,8 @@
       const handoffToTransit = !!document.getElementById('handoffToTransitAfterAdd')?.checked;
       const ledgerAtSubmission = currentLedger;
       if (await hasUnresolvedMutations(ledgerAtSubmission)) {
+        const blockedToken = beginAddMutationStatus();
+        setAddMutationStatus('⚠️ 目前有帳目操作結果需要核對，為避免重複記帳，新增已暫停。請到「設定 → 雲端資料同步」查看待同步帳目及核對原因。', 'warning', blockedToken);
         alert('目前有操作結果需要核對，或尚未完成完整歷年同步。請先完成設定頁面的核對流程，再繼續記帳。');
         return;
       }
@@ -1520,7 +1632,9 @@
 
       if (handoffToTransit) transitHandoffInProgress = true;
 
-      const statusEl = document.getElementById('syncStatus');
+      const statusToken = beginAddMutationStatus();
+      let localSaved = false;
+      setAddMutationStatus('正在安全保存到這台裝置…', 'busy', statusToken);
       startButtonLoading(btn, '本機保存中...');
       if (btn) {
         btn.classList.add('has-inline-spinner');
@@ -1552,6 +1666,8 @@
           await deletePendingMutation(mutationId);
           throw new Error('本機帳目快取未能更新，這筆操作未加入待補傳清單。');
         }
+        localSaved = true;
+        setAddMutationStatus('✅ 本機保存成功。正在確認雲端同步狀態…', 'pending', statusToken);
         if (handoffToTransit) {
           let request = null;
           let handoffQueued = false;
@@ -1576,11 +1692,11 @@
             if (linePayCheckboxFailed) linePayCheckboxFailed.checked = false;
             const handoffCheckboxFailed = document.getElementById('handoffToTransitAfterAdd');
             if (handoffCheckboxFailed) handoffCheckboxFailed.checked = false;
-            if (statusEl) {
-              statusEl.innerText = '⚠️ 帳目已保存在本機並列入帳目補傳，但電子票證交接請求未能保存；本次尚未扣款。請勿重複新增同一筆帳目。';
-              statusEl.style.color = '#B45309';
-            }
-            flushPendingMutations(ledgerAtSubmission, { silent: true }).then(() => updatePendingMutationUI(ledgerAtSubmission));
+            setAddMutationStatus('⚠️ 帳目已保存到本機並列入雲端補傳，但電子票證交接請求未能保存；本次尚未扣款。請勿重複新增，先確認交接狀態。', 'warning', statusToken);
+            flushPendingMutations(ledgerAtSubmission, { silent: true }).then(async result => {
+              await updatePendingMutationUI(ledgerAtSubmission);
+              await updateAddMutationStatusFromQueue(mutationId, ledgerAtSubmission, statusToken, result);
+            });
             alert('⚠️ 帳目已保存在本機並列入帳目補傳清單，但電子票證交接佇列未能保存，因此本次沒有執行票證扣款。請勿重新新增同一筆帳目；先確認裝置儲存空間，再另行處理這筆票證交易。');
             return;
           }
@@ -1601,16 +1717,16 @@
           if (linePayCheckboxFast) linePayCheckboxFast.checked = false;
           const handoffCheckboxFast = document.getElementById('handoffToTransitAfterAdd');
           if (handoffCheckboxFast) handoffCheckboxFast.checked = false;
-          if (statusEl) { statusEl.innerText = '✅ 帳目與扣款請求已先保存在本機；正在開啟選卡。雲端補傳會在背景進行。'; statusEl.style.color = '#2478D4'; }
-          flushPendingMutations(ledgerAtSubmission, { silent: true }).then(() => updatePendingMutationUI(ledgerAtSubmission));
+          setAddMutationStatus('✅ 帳目與待選卡扣款請求已保存到本機；正在開啟選卡。帳目雲端同步會在背景進行，請勿重複新增或扣款。', 'busy', statusToken);
+          flushPendingMutations(ledgerAtSubmission, { silent: true }).then(async result => {
+            await updatePendingMutationUI(ledgerAtSubmission);
+            await updateAddMutationStatusFromQueue(mutationId, ledgerAtSubmission, statusToken, result);
+          });
           try { await openEmbeddedTicketPayment(request, false); }
-          catch (paymentUiError) { if (statusEl) statusEl.innerText = '✅ 帳目與待選卡請求已保存在本機；選卡畫面未能顯示，可稍後從「待選卡扣款」繼續。'; alert('帳目已保存在本機，但選卡畫面未能顯示。待選卡請求仍保留，請稍後繼續。'); }
+          catch (paymentUiError) { setAddMutationStatus('✅ 帳目與待選卡請求已保存到本機；選卡畫面未能顯示，可稍後從「待選卡扣款」繼續。雲端同步仍會在背景進行。', 'warning', statusToken); alert('帳目已保存在本機，但選卡畫面未能顯示。待選卡請求仍保留，請稍後繼續。'); }
           return;
         }
-        if (statusEl) {
-          statusEl.innerText = '本機已保存，正在確認雲端同步…';
-          statusEl.style.color = '#FF9500';
-        }
+        setAddMutationStatus('✅ 本機保存成功，雲端同步正在背景進行…', 'pending', statusToken);
         // 本機佇列與帳目快取已可靠保存；不等待 GAS 網路往返才完成表單，避免慢網路卡住記帳。
         document.getElementById('itemInput').value = '';
         document.getElementById('amountInput').value = '';
@@ -1619,28 +1735,25 @@
         if (linePayCheckbox) linePayCheckbox.checked = false;
         const handoffCheckbox = document.getElementById('handoffToTransitAfterAdd');
         if (handoffCheckbox) handoffCheckbox.checked = false;
-        if (statusEl) {
-          statusEl.innerText = '✅ 已保存本機；雲端同步正在背景進行。若網路較慢，不必重複新增這筆帳目。';
-          statusEl.style.color = '#2478D4';
-        }
+        setAddMutationStatus('✅ 已保存到本機；雲端同步正在背景進行。若網路較慢或暫時離線，系統會保留同一筆操作並自動補傳，請勿重複新增。', 'pending', statusToken);
         updatePendingMutationUI(ledgerAtSubmission).catch(() => {});
         flushPendingMutations(ledgerAtSubmission, { silent: true }).then(async result => {
           await updatePendingMutationUI(ledgerAtSubmission);
-          const queue = await getPendingMutations(ledgerAtSubmission);
-          const current = queue.find(item => item.id === mutationId);
-          if (current && current.status === 'failed') {
-            if (statusEl) { statusEl.innerText = '❌ 雲端未接受這筆帳目；本機資料已依安全規則回復。原因：' + (current.lastError || '雲端拒絕操作'); statusEl.style.color = '#B45309'; }
-          } else if (current && current.status === 'unknown') {
-            if (statusEl) { statusEl.innerText = '⚠️ 本機已保存，但雲端結果不明，已暫停重送；請先核對，勿重複記帳。'; statusEl.style.color = '#B45309'; }
-          } else if (!current && statusEl) {
-            statusEl.innerText = '✅ 雲端已確認同步完成。';
-          }
-        }).catch(err => console.warn('背景補傳稍後重試：', err));
+          await updateAddMutationStatusFromQueue(mutationId, ledgerAtSubmission, statusToken, result);
+        }).catch(err => {
+          console.warn('背景補傳稍後重試：', err);
+          setAddMutationStatus('✅ 本機保存成功；背景同步暫時無法確認，待補傳紀錄仍保留。請勿重複新增，稍後到設定頁查看狀態。', 'warning', statusToken);
+        });
         if (openLinePayAfterAdd) window.location.href = 'https://line.me/R/pay/';
       } catch (err) {
         console.error('新增帳目保存失敗：', err);
-        if (statusEl) { statusEl.innerText = '❌ 本機保存失敗，這筆帳目尚未加入待補傳清單。'; statusEl.style.color = '#FF3B30'; }
-        alert('❌ 無法安全保存這筆帳目：' + (err.message || '請確認裝置儲存空間後再試。'));
+        if (localSaved) {
+          setAddMutationStatus('⚠️ 帳目已保存到本機，但後續流程未完整完成。待補傳紀錄可能仍在佇列中，請先到設定頁核對，不要重複新增。原因：' + (err.message || '後續處理未完成'), 'warning', statusToken);
+          alert('⚠️ 帳目已保存到本機，但後續處理未完整完成。請勿重複新增；先到設定頁查看待同步狀態。\n' + (err.message || ''));
+        } else {
+          setAddMutationStatus('❌ 本機保存失敗，這筆帳目尚未加入待補傳清單。', 'error', statusToken);
+          alert('❌ 無法安全保存這筆帳目：' + (err.message || '請確認裝置儲存空間後再試。'));
+        }
       } finally {
         transitHandoffInProgress = false;
         finishButtonLoading(btn);
@@ -3109,8 +3222,12 @@ ${deleteErr.message || deleteErr}`); return false; }
     }
 
     async function deleteRecordFromAction(record, ledgerName) {
-      if (await hasPendingMutations(ledgerName)) {
-        alert('這個帳本目前有待補傳或待核對的操作，請先完成處理後再刪除其他帳目。');
+      if (await hasUnresolvedMutations(ledgerName)) {
+        alert('目前有帳目操作結果需要核對，為避免重複寫入，請先到設定頁完成核對。');
+        return;
+      }
+      if (await hasPendingMutationConflict(ledgerName, record)) {
+        alert('這筆帳目本身仍有待同步操作，為避免先後修改互相覆蓋，請等這筆帳目同步完成後再刪除。其他不同帳目的記帳與修改不受影響。');
         return;
       }
       const data = {
@@ -3305,8 +3422,8 @@ ${deleteErr.message || deleteErr}`); return false; }
       const deleteBtn = document.getElementById('deleteEditBtn');
       const cancelBtn = document.getElementById('editCancelBtn');
       if (saveBtn && saveBtn.disabled) return;
-      if (await hasPendingMutations(currentLedger)) {
-        alert('目前有待補傳或待核對的帳目操作，請先完成處理後再修改其他帳目。');
+      if (await hasUnresolvedMutations(currentLedger)) {
+        alert('目前有帳目操作結果需要核對，為避免重複寫入，請先到設定頁完成核對。');
         return;
       }
       const d = {
@@ -3324,6 +3441,14 @@ ${deleteErr.message || deleteErr}`); return false; }
       );
       d.newAmount = String(d.newAmount == null ? '' : d.newAmount).trim();
       if (!d.newDetail || !d.newCategory) return alert('請填寫項目說明並選擇分類；金額可以先留白。');
+      const editTarget = localLedgerData.find(item =>
+        String(item.month || '') === String(d.month) && String(item.category || '') === String(d.oldCategory) &&
+        String(item.detail || '') === String(d.oldDetail) && String(item.amount == null ? '' : item.amount) === String(d.oldAmount)
+      ) || { month: d.month, category: d.oldCategory, detail: d.oldDetail, amount: d.oldAmount };
+      if (await hasPendingMutationConflict(currentLedger, editTarget)) {
+        alert('這筆帳目本身仍有待同步操作，為避免修改順序造成資料錯置，請等這筆帳目同步完成後再修改。其他不同帳目的新增、修改及刪除不受影響。');
+        return;
+      }
 
       startButtonLoading(saveBtn, '本機保存中...');
       if (deleteBtn) deleteBtn.disabled = true;
@@ -3374,8 +3499,8 @@ ${deleteErr.message || deleteErr}`); return false; }
       const saveBtn = document.getElementById('saveEditBtn');
       const cancelBtn = document.getElementById('editCancelBtn');
       if (deleteBtn && deleteBtn.disabled) return;
-      if (await hasPendingMutations(currentLedger)) {
-        alert('目前有待補傳或待核對的帳目操作，請先完成處理後再刪除其他帳目。');
+      if (await hasUnresolvedMutations(currentLedger)) {
+        alert('目前有帳目操作結果需要核對，為避免重複寫入，請先到設定頁完成核對。');
         return;
       }
       const d = {
@@ -3385,6 +3510,14 @@ ${deleteErr.message || deleteErr}`); return false; }
         detail: document.getElementById('editOldDetail').value,
         amount: document.getElementById('editOldAmount').value
       };
+      const deleteTarget = localLedgerData.find(item =>
+        String(item.month || '') === String(d.month) && String(item.category || '') === String(d.category) &&
+        String(item.detail || '') === String(d.detail) && String(item.amount == null ? '' : item.amount) === String(d.amount)
+      ) || { month: d.month, category: d.category, detail: d.detail, amount: d.amount };
+      if (await hasPendingMutationConflict(currentLedger, deleteTarget)) {
+        alert('這筆帳目本身仍有待同步操作，為避免刪除順序造成資料錯置，請等這筆帳目同步完成後再刪除。其他不同帳目的操作不受影響。');
+        return;
+      }
       if (!confirm('確定刪除這筆紀錄？')) return;
 
       startButtonLoading(deleteBtn, '本機保存中...');
