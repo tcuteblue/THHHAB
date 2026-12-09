@@ -1518,7 +1518,7 @@
         const amt = parseFloat(String(item.amount == null ? '0' : item.amount).replace(/,/g, '')) || 0;
         const selected = selectedItemsMap.has(key);
         return `<div id="period-res-${index}" class="result-item" data-select-key="${keyAttr}" data-select-amount="${amt}" data-item="${safeItemAttr}" onclick="itemClickFromElement(event, this)" oncontextmenu="return false;" ontouchstart="startPress(event, this)" ontouchmove="movePress(event)" ontouchend="endPress(event)" onmousedown="startPress(event, this)" onmousemove="movePress(event)" onmouseup="endPress(event)" onmouseleave="endPress(event)" style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px; cursor:pointer; user-select:none; ${selected ? 'background:#E3F2FD;border-left:6px solid #007AFF;' : 'border-left:4px solid #34C759;'}">
-          <div style="flex:1; min-width:0; pointer-events:none;"><div class="result-month">📍 ${monthText}</div><div style="font-size:17px; line-height:1.5; overflow-wrap:anywhere;">${categoryHtml} ${detail}</div></div>
+          <div style="flex:1; min-width:0; pointer-events:none;">${renderRecordStorageMeta(item.month, item.detail)}<div style="font-size:17px; line-height:1.5; overflow-wrap:anywhere;">${categoryHtml} ${detail}</div></div>
           <div class="result-amount" style="text-align:right; flex-shrink:0; margin-top:0; pointer-events:none;">${amountText}</div>
         </div>`;
       }).join('');
@@ -2974,6 +2974,73 @@ ${deleteErr.message || deleteErr}`); return false; }
       }
     }
 
+    // 讀取「項目說明」開頭的日期，並與實際存放的年度／月份工作表比較。
+    // 工作表位置是雲端實際儲存位置；項目日期只是說明文字，不會因此自動搬移帳目。
+    function parseDetailDatePrefix(detail) {
+      const match = String(detail == null ? '' : detail).trim().match(/^(?:民國\s*)?(\d{2,4})[\/.-](\d{1,2})[\/.-](\d{1,2})(?=\s|$)/);
+      if (!match) return null;
+      const rawYear = Number(match[1]);
+      const month = Number(match[2]);
+      const day = Number(match[3]);
+      if (!Number.isInteger(rawYear) || !Number.isInteger(month) || !Number.isInteger(day) || month < 1 || month > 12 || day < 1 || day > 31) return null;
+      const rocYear = rawYear >= 1912 ? rawYear - 1911 : rawYear;
+      return {
+        year: rocYear,
+        month,
+        day,
+        label: `${rocYear}/${String(month).padStart(2, '0')}/${String(day).padStart(2, '0')}`
+      };
+    }
+
+    function getRecordStorageDateInfo(monthLabel, detail) {
+      const storedMatch = String(monthLabel || '').match(/(\d+)年\s*(\d+)月/);
+      const detailDate = parseDetailDatePrefix(detail);
+      if (!storedMatch) return { location: String(monthLabel || ''), detailDate, mismatch: false };
+      const storedYear = Number(storedMatch[1]);
+      const storedMonth = Number(storedMatch[2]);
+      return {
+        location: String(monthLabel || ''),
+        detailDate,
+        mismatch: !!detailDate && (detailDate.year !== storedYear || detailDate.month !== storedMonth)
+      };
+    }
+
+    function renderRecordStorageMeta(monthLabel, detail) {
+      const info = getRecordStorageDateInfo(monthLabel, detail);
+      let html = `<div class="result-month">📍 存放工作表：${escapeHtml(info.location || '未知')}</div>`;
+      if (info.mismatch && info.detailDate) {
+        html += `<div style="font-size:12px;line-height:1.45;color:#A16207;font-weight:700;margin-top:2px;">⚠️ 項目日期：${escapeHtml(info.detailDate.label)}（與存放月份不同）</div>`;
+      }
+      return html;
+    }
+
+    function getRecordStorageDescription(monthLabel, detail) {
+      const info = getRecordStorageDateInfo(monthLabel, detail);
+      let description = `📍 存放工作表：${info.location || '未知'}`;
+      if (info.mismatch && info.detailDate) {
+        description += `\n⚠️ 項目日期：${info.detailDate.label}（與存放月份不同）\n修改內容不會自動搬移帳目。`;
+      }
+      return description;
+    }
+
+    function normalizeLedgerAmountForMatch(value) {
+      const raw = String(value == null ? '' : value).trim().replace(/,/g, '').replace(/元$/, '').trim();
+      if (!raw) return '';
+      const number = Number(raw);
+      return Number.isFinite(number) ? 'N:' + String(Math.round(number * 1000000) / 1000000) : 'T:' + raw;
+    }
+
+    function findUniqueLocalEditMatches(cache, data) {
+      if (!Array.isArray(cache)) return [];
+      return cache.map((record, index) => ({ record, index })).filter(entry => {
+        const item = entry.record || {};
+        return String(item.month || '') === String(data.month || '') &&
+          String(item.category || '') === String(data.oldCategory || '') &&
+          String(item.detail || '') === String(data.oldDetail || '') &&
+          normalizeLedgerAmountForMatch(item.amount) === normalizeLedgerAmountForMatch(data.oldAmount);
+      });
+    }
+
     // ======== 🔍 搜尋引擎 ========
     let searchDisplayLimit = 100;
     let currentSearchResults = [];
@@ -3063,7 +3130,7 @@ ${deleteErr.message || deleteErr}`); return false; }
           const amountRaw = String(item.amount == null ? '' : item.amount).trim();
           const amountDisplay = amountRaw ? `$ ${escapeHtml(amountRaw)}` : '（未填金額）';
           return `<div id="${domId}" class="result-item" data-select-key="${escapeHtml(key)}" data-select-amount="${amount}" data-item="${escapeHtml(safeItem)}" style="display:flex; justify-content:space-between; align-items:center; cursor:pointer; user-select:none; ${selected ? 'background:#E3F2FD; border-left:6px solid #007AFF;' : 'border-left:4px solid #34C759;'}" oncontextmenu="return false;" ontouchstart="startPress(event, this)" ontouchmove="movePress(event)" ontouchend="endPress(event)" onmousedown="startPress(event, this)" onmousemove="movePress(event)" onmouseup="endPress(event)" onmouseleave="endPress(event)" onclick="itemClickFromElement(event, this)">
-            <div style="flex:1; pointer-events:none;"><div class="result-month">📍 ${escapeHtml(item.month || '')}</div><div style="font-size:18px;">${item.category ? `<span class="result-category">${escapeHtml(item.category)}</span>` : ''} ${escapeHtml(item.detail || '')}</div></div>
+            <div style="flex:1; pointer-events:none;">${renderRecordStorageMeta(item.month, item.detail)}<div style="font-size:18px;">${item.category ? `<span class="result-category">${escapeHtml(item.category)}</span>` : ''} ${escapeHtml(item.detail || '')}</div></div>
             <div class="result-amount" style="text-align:right; pointer-events:none;">${amountDisplay}</div></div>`;
         }).join('');
 
@@ -3387,7 +3454,12 @@ ${deleteErr.message || deleteErr}`); return false; }
       document.getElementById('editOldCategory').value = i.category || '';
       document.getElementById('editOldDetail').value = i.detail || '';
       document.getElementById('editOldAmount').value = i.amount == null ? '' : i.amount;
-      document.getElementById('editMonthDisplay').innerText = `📍 ${i.month || ''}`;
+      const editMonthDisplay = document.getElementById('editMonthDisplay');
+      editMonthDisplay.innerText = getRecordStorageDescription(i.month, i.detail);
+      editMonthDisplay.style.whiteSpace = 'pre-line';
+      editMonthDisplay.style.fontSize = '14px';
+      editMonthDisplay.style.lineHeight = '1.55';
+      editMonthDisplay.style.color = getRecordStorageDateInfo(i.month, i.detail).mismatch ? '#A16207' : '#888';
       document.getElementById('editDetailInput').value = i.detail || '';
       document.getElementById('editAmountInput').value = i.amount == null ? '' : i.amount;
       populateCategorySelect(document.getElementById('editCategoryInput'), i.category || '');
@@ -3434,18 +3506,39 @@ ${deleteErr.message || deleteErr}`); return false; }
         oldAmount: document.getElementById('editOldAmount').value,
         newCategory: document.getElementById('editCategoryInput').value,
         newDetail: document.getElementById('editDetailInput').value,
-        newAmount: document.getElementById('editAmountInput').value
+        newAmount: document.getElementById('editAmountInput').value,
+        // 由 GAS 再確認雲端只有唯一一筆符合，避免重複內容時誤改第一筆。
+        requireUniqueMatch: true
       };
       d.newDetail = syncEditedDetailAmount(
         String(d.newDetail || '').trim(), d.oldCategory, d.newCategory, d.oldAmount, d.newAmount
       );
       d.newAmount = String(d.newAmount == null ? '' : d.newAmount).trim();
       if (!d.newDetail || !d.newCategory) return alert('請填寫項目說明並選擇分類；金額可以先留白。');
-      const editTarget = localLedgerData.find(item =>
-        String(item.month || '') === String(d.month) && String(item.category || '') === String(d.oldCategory) &&
-        String(item.detail || '') === String(d.oldDetail) && String(item.amount == null ? '' : item.amount) === String(d.oldAmount)
-      ) || { month: d.month, category: d.oldCategory, detail: d.oldDetail, amount: d.oldAmount };
-      if (await hasPendingMutationConflict(currentLedger, editTarget)) {
+
+      // 嚴格確認本機唯一目標。找不到或有重複時，絕不建立補傳操作，也不呼叫 GAS。
+      let cache;
+      try {
+        const stored = localStorage.getItem(getStoreKeyForLedger(currentLedger, 'myLedgerData'));
+        cache = stored ? JSON.parse(stored) : [];
+      } catch (cacheError) {
+        alert('本機帳目快取讀取失敗，已停止修改，沒有送出雲端：' + (cacheError.message || cacheError));
+        return;
+      }
+      if (!Array.isArray(cache)) {
+        alert('本機帳目快取格式異常，已停止修改，沒有送出雲端。請先重新同步帳目。');
+        return;
+      }
+      const localMatches = findUniqueLocalEditMatches(cache, d);
+      if (localMatches.length !== 1) {
+        const reason = localMatches.length === 0
+          ? '本機快取找不到這筆原始帳目。'
+          : `本機快取找到 ${localMatches.length} 筆相同候選，無法確認唯一目標。`;
+        alert(`⚠️ ${reason}\n\n為避免雲端改成新金額、本機卻保留舊金額，這次修改尚未送出，雲端也沒有被修改。\n\n請先重新同步本機帳目，再重新搜尋及編輯。`);
+        return;
+      }
+      const oldRecord = { ...localMatches[0].record };
+      if (await hasPendingMutationConflict(currentLedger, oldRecord)) {
         alert('這筆帳目本身仍有待同步操作，為避免修改順序造成資料錯置，請等這筆帳目同步完成後再修改。其他不同帳目的新增、修改及刪除不受影響。');
         return;
       }
@@ -3455,35 +3548,51 @@ ${deleteErr.message || deleteErr}`); return false; }
       if (cancelBtn) cancelBtn.disabled = true;
       const mutationId = makeLedgerMutationId();
       try {
-        const idx = localLedgerData.findIndex(item =>
-          String(item.month || '') === String(d.month) && String(item.category || '') === String(d.oldCategory) &&
-          String(item.detail || '') === String(d.oldDetail) && String(item.amount == null ? '' : item.amount) === String(d.oldAmount)
-        );
-        const oldRecord = idx >= 0 ? { ...localLedgerData[idx] } : null;
+        // 寫入佇列前再次讀取最新快取，防止開啟編輯視窗後資料已被同步程序更新。
+        const latestStored = localStorage.getItem(getStoreKeyForLedger(currentLedger, 'myLedgerData'));
+        const latestCache = latestStored ? JSON.parse(latestStored) : [];
+        if (!Array.isArray(latestCache)) throw new Error('本機帳目快取格式異常，已停止修改。');
+        const latestMatches = findUniqueLocalEditMatches(latestCache, d);
+        if (latestMatches.length !== 1) {
+          throw new Error('編輯期間本機資料已改變或出現重複候選。這次修改尚未送出雲端，請重新搜尋後再編輯。');
+        }
+        const latestIndex = latestMatches[0].index;
+        const latestOldRecord = { ...latestMatches[0].record };
+
         await putPendingMutation({
           id: mutationId, ledger: currentLedger, action: 'edit', payload: d,
-          rollback: oldRecord ? { type: 'edit', oldRecord } : null,
+          rollback: { type: 'edit', oldRecord: latestOldRecord },
           status: 'pending', createdAt: new Date().toISOString(), lastError: ''
         });
-        if (idx >= 0) {
-          try {
-            localLedgerData[idx] = { ...localLedgerData[idx], category: d.newCategory, detail: d.newDetail, amount: d.newAmount, _pendingMutationId: mutationId };
-            localStorage.setItem(getStoreKey('myLedgerData'), JSON.stringify(localLedgerData));
-            filterLocalData();
-            if (recordFilterHasRun) renderFilteredRecords(false);
-          } catch (cacheError) {
-            localLedgerData[idx] = oldRecord;
-            await deletePendingMutation(mutationId);
-            throw cacheError;
-          }
+
+        const updatedCache = latestCache.slice();
+        updatedCache[latestIndex] = {
+          ...updatedCache[latestIndex],
+          category: d.newCategory,
+          detail: d.newDetail,
+          amount: d.newAmount,
+          _pendingMutationId: mutationId
+        };
+        try {
+          await saveLedgerCache(currentLedger, updatedCache);
+        } catch (cacheError) {
+          await deletePendingMutation(mutationId);
+          throw new Error('本機保存失敗，因此沒有送出雲端修改：' + (cacheError.message || cacheError));
         }
+
         closeEditModal();
         await flushPendingMutations(currentLedger, { silent: true });
         const remaining = await getPendingMutations(currentLedger);
         const item = remaining.find(entry => entry.id === mutationId);
-        if (!item) alert('✅ 修改成功；雲端已確認。');
-        else if (item.status === 'failed') alert('❌ 雲端未能修改：' + (item.lastError || '請先同步核對資料。') + '\n本機已回復原帳目。');
-        else alert('📥 修改已保存在本機，等待網路恢復後自動補傳。');
+        if (!item) {
+          alert('✅ 修改成功：雲端已確認，本機帳目也已同步更新。');
+        } else if (item.status === 'failed') {
+          alert('❌ 雲端明確拒絕這筆修改：' + (item.lastError || '請重新同步後再試。') + '\n本機已回復原帳目。');
+        } else if (item.status === 'unknown') {
+          alert('⚠️ 本機已保存修改，但雲端結果需要核對：' + (item.lastError || '尚未取得明確回覆。') + '\n請先核對雲端，不要重複編輯這筆帳目。');
+        } else {
+          alert('📥 本機已保存修改，雲端尚未確認，已保留同一個操作識別碼等待自動補傳。');
+        }
       } catch (err) {
         alert('❌ 無法安全保存修改：' + (err.message || err));
       } finally {
