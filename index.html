@@ -120,6 +120,10 @@
     .calc-leave-actions button { width:100%; min-width:0; margin:0; padding:12px 8px; border-radius:9px; font-size:15px; line-height:1.35; }
     .calc-leave-return { background:#EDF3FA; color:#29445F; border:1px solid #D3DFEC; }
     .calc-leave-abandon { background:#2563EB; color:#fff; border:1px solid #1D4ED8; }
+    .amount-mode-switch { display:grid; grid-template-columns:1fr 1fr; gap:5px; padding:4px; margin:5px 0 8px; border:1px solid #D7E1EC; border-radius:10px; background:#F2F6FA; }
+    .amount-mode-switch button { margin:0; padding:8px 10px; border:1px solid transparent; border-radius:7px; background:transparent; color:#526273; font-size:14px; font-weight:700; box-shadow:none; }
+    .amount-mode-switch button.is-active { background:#fff; border-color:#B8CBE0; color:#1769AA; box-shadow:0 1px 3px rgba(20,45,70,.10); }
+    .amount-mode-switch button:disabled { opacity:.45; }
 
     .result-box { margin-top: 15px; max-height: 65vh; overflow-y: auto; padding-bottom: 80px; }
     .result-item { background: #f9f9f9; padding: 15px; border-radius: 8px; margin-bottom: 10px; border-left: 4px solid #34C759; font-size: 18px; transition: 0.1s; }
@@ -225,7 +229,11 @@
       <input type="date" id="dateInput">
 
       <label>💰 金額 (元)</label>
-      <input type="text" id="amountInput" placeholder="🧮 點擊輸入金額..." onclick="openCalcModal('amountInput')" readonly style="cursor: pointer; background: #F4F8FF; color: #007AFF; font-weight: bold; text-align: center; border-color: #007AFF;">
+      <div class="amount-mode-switch" id="amountModeSwitch" data-target="amountInput" role="group" aria-label="金額輸入方式">
+        <button type="button" class="is-active" data-mode="number" aria-pressed="true" onclick="setAmountInputMode('amountInput','number')">數字</button>
+        <button type="button" data-mode="text" aria-pressed="false" onclick="setAmountInputMode('amountInput','text')">文字</button>
+      </div>
+      <input type="text" id="amountInput" data-amount-mode="number" placeholder="🧮 點擊輸入金額..." onclick="openCalcModal('amountInput')" readonly style="cursor: pointer; background: #F4F8FF; color: #007AFF; font-weight: bold; text-align: center; border-color: #007AFF;">
 
       <label>🏷️ 分類</label>
       <select id="categoryInput" onchange="updateTransitHandoffVisibility()"></select>
@@ -453,7 +461,11 @@
       <label>📝 項目說明</label>
       <input type="text" id="editDetailInput">
       <label>💰 金額 (元)</label>
-      <input type="text" id="editAmountInput" readonly style="cursor: pointer; background: #F4F8FF; color: #007AFF; font-weight: bold; text-align: center;" onclick="openCalcModal('editAmountInput')">
+      <div class="amount-mode-switch" id="editAmountModeSwitch" data-target="editAmountInput" role="group" aria-label="編輯金額輸入方式">
+        <button type="button" class="is-active" data-mode="number" aria-pressed="true" onclick="setAmountInputMode('editAmountInput','number')">數字</button>
+        <button type="button" data-mode="text" aria-pressed="false" onclick="setAmountInputMode('editAmountInput','text')">文字</button>
+      </div>
+      <input type="text" id="editAmountInput" data-amount-mode="number" readonly style="cursor: pointer; background: #F4F8FF; color: #007AFF; font-weight: bold; text-align: center;" onclick="openCalcModal('editAmountInput')">
       <div class="modal-actions" style="margin-top: 25px;">
         <button id="deleteEditBtn" type="button" style="background: #FF3B30; margin-top: 0; flex: 1; font-size: 16px;" onclick="confirmDeleteFromEdit()">🗑️ 刪除紀錄</button>
         <button id="saveEditBtn" type="button" style="background: #34A853; margin-top: 0; flex: 1; font-size: 16px;" onclick="saveEditRecord()">💾 儲存修改</button>
@@ -478,10 +490,10 @@
     <div class="calc-leave-card" role="dialog" aria-modal="true" aria-labelledby="calcLeaveTitle" aria-describedby="calcLeaveMessage">
       <div class="calc-leave-icon" aria-hidden="true">⚠️</div>
       <div id="calcLeaveTitle" class="calc-leave-title">計算機尚未完成</div>
-      <p id="calcLeaveMessage" class="calc-leave-message">計算機尚未按下「完成」。繼續操作會讓目前的算式及計算結果消失，確定要繼續嗎？</p>
+      <p id="calcLeaveMessage" class="calc-leave-message">目前的數字或運算式尚未完成。選擇「完成並繼續」會將數字或計算結果填入金額欄，再繼續剛才的操作。</p>
       <div class="calc-leave-actions">
         <button type="button" id="calcLeaveReturnBtn" class="calc-leave-return" onclick="returnToCalculator()">返回計算機</button>
-        <button type="button" class="calc-leave-abandon" onclick="abandonCalculatorAndContinue()">放棄並繼續</button>
+        <button type="button" class="calc-leave-abandon" onclick="completeCalculatorAndContinue()">完成並繼續</button>
       </div>
     </div>
   </div>
@@ -1172,9 +1184,11 @@
       if (!record) return '';
       return JSON.stringify([
         String(record.month || '').trim(), String(record.category || '').trim(),
-        String(record.detail || '').trim(), String(record.amount == null ? '' : record.amount).replace(/,/g, '').trim()
+        String(record.detail || '').trim(), getRecordAmountIdentity(record)
       ]);
     }
+
+    function ledgerNameForMutation(mutation) { return mutation && mutation.ledger === 'home' ? 'home' : 'studio'; }
 
     function pendingMutationTouchesRecord(mutation, record) {
       if (!mutation || !record) return false;
@@ -1182,13 +1196,18 @@
       const targetKey = makeMutationRecordKey(record);
       if (!targetKey) return false;
       const payload = mutation.payload || {};
-      const candidate = (month, category, detail, amount) => makeMutationRecordKey({ month, category, detail, amount });
+      const candidate = (month, category, detail, amount, mode = 'number') => {
+        const normalized = normalizeAmountForLocalCache(amount, mode, ledgerNameForMutation(mutation));
+        return makeMutationRecordKey({ month, category, detail, ...normalized });
+      };
       if (mutation.action === 'edit') {
-        if (candidate(payload.month, payload.oldCategory, payload.oldDetail, payload.oldAmount) === targetKey) return true;
-        if (candidate(payload.month, payload.newCategory, payload.newDetail, payload.newAmount) === targetKey) return true;
+        const oldMode = normalizeLedgerAmountForMatch(payload.oldAmount).startsWith('T:') ? 'text' : 'number';
+        if (candidate(payload.month, payload.oldCategory, payload.oldDetail, payload.oldAmount, oldMode) === targetKey) return true;
+        if (candidate(payload.month, payload.newCategory, payload.newDetail, payload.newAmount, payload.amountMode || 'number') === targetKey) return true;
         if (mutation.rollback && mutation.rollback.oldRecord && makeMutationRecordKey(mutation.rollback.oldRecord) === targetKey) return true;
       } else if (mutation.action === 'delete') {
-        if (candidate(payload.month, payload.category, payload.detail, payload.amount) === targetKey) return true;
+        const deleteMode = normalizeLedgerAmountForMatch(payload.amount).startsWith('T:') ? 'text' : 'number';
+        if (candidate(payload.month, payload.category, payload.detail, payload.amount, deleteMode) === targetKey) return true;
         if (mutation.rollback && mutation.rollback.record && makeMutationRecordKey(mutation.rollback.record) === targetKey) return true;
       } else if (mutation.action === 'add') {
         const parts = String(payload.date || '').split('-').map(Number);
@@ -1200,8 +1219,12 @@
           const amount = String(payload.amount == null ? '' : payload.amount).trim();
           const item = String(payload.item || '').trim();
           const prefix = `${rocYear}/${String(month).padStart(2, '0')}/${String(day).padStart(2, '0')}`;
-          const detail = (category === '固定支出' || category === '收入') ? item : `${prefix} ${item}${amount ? ` ${amount}元` : ''}`;
-          if (candidate(monthText, category, detail, amount) === targetKey) return true;
+          const amountMode = payload.amountMode === 'text' ? 'text' : 'number';
+          const isTextAmount = ledgerNameForMutation(mutation) === 'home' && amountMode === 'text' && amount !== '';
+          const detail = (category === '固定支出' || category === '收入')
+            ? item
+            : `${prefix} ${item}${amount && !isTextAmount ? ` ${amount}元` : ''}`;
+          if (candidate(monthText, category, detail, amount, amountMode) === targetKey) return true;
         }
       }
       return false;
@@ -1225,11 +1248,22 @@
     });
 
     function toggleLedger() {
+      if (currentLedger === 'home') {
+        const addAmount = document.getElementById('amountInput');
+        const editAmount = document.getElementById('editAmountInput');
+        const editModalOpen = document.getElementById('editModal')?.style.display === 'flex';
+        if ((getAmountInputMode('amountInput') === 'text' && String(addAmount && addAmount.value || '').trim()) ||
+            (editModalOpen && getAmountInputMode('editAmountInput') === 'text' && String(editAmount && editAmount.value || '').trim())) {
+          alert('目前有尚未儲存的文字金額，請先完成或清除該筆輸入，再切換工作室帳本。');
+          return;
+        }
+      }
       if (syncOperationInProgress) {
         alert('同步作業進行中，請等候完成或中止後再切換帳本。');
         return;
       }
       currentLedger = currentLedger === 'home' ? 'studio' : 'home';
+      updateAmountModeAvailability();
       document.getElementById('appHeader').style.backgroundColor = currentLedger === 'studio' ? '#5E5CE6' : '#34A853';
       document.getElementById('headerTitle').innerText = currentLedger === 'studio' ? '工作室帳本' : '家用雲帳本';
       const currentCloudButton = document.getElementById('openCurrentCloudLedgerBtn');
@@ -1617,7 +1651,7 @@
       const index = (localLedgerData || []).indexOf(item);
       return index >= 0
         ? `record:${index}`
-        : `record:${JSON.stringify([item.month, item.category, item.detail, item.amount])}`;
+        : `record:${JSON.stringify([item.month, item.category, item.detail, item.amount, item.amountText || ''])}`;
     }
 
     function renderFilteredRecords(runByUser = true) {
@@ -1648,7 +1682,7 @@
 
       resultBox.innerHTML = filtered.map((item, index) => {
         const categoryHtml = item.category ? `<span class="result-category">${escapeHtml(item.category)}</span>` : '';
-        const detail = escapeHtml(item.detail || '（沒有項目說明）');
+        const detail = escapeHtml(getRecordDisplayDetail(item) || '（沒有項目說明）');
         const monthText = escapeHtml(item.month || '');
         const amountRaw = String(item.amount == null ? '' : item.amount).trim();
         const amountText = amountRaw ? `$ ${escapeHtml(amountRaw)}` : '（未填金額）';
@@ -1689,21 +1723,24 @@
 
       // 與同步資料使用相同欄位及月份／日期格式。故意直接 append，不去重，避免誤刪使用者有意輸入的相同帳目。
       const itemText = String(data.item || '').trim();
-      const amountText = String(data.amount == null ? '' : data.amount).trim();
+      const inputAmountText = String(data.amount == null ? '' : data.amount).trim();
       const categoryText = String(data.category || '').trim();
+      const amountMode = ledgerName === 'home' && data.amountMode === 'text' ? 'text' : 'number';
+      const amountValue = normalizeAmountForLocalCache(inputAmountText, amountMode, ledgerName);
       const datePrefix = `${rocYear}/${String(monthNumber).padStart(2, '0')}/${String(dayNumber).padStart(2, '0')}`;
-      // 與後端寫入規則保持一致：收入／固定支出不加日期前綴，一般支出加日期；金額空白時不補「undefined元」。
+      // 一般支出維持日期前綴；數字金額沿用「xx元」尾碼，文字金額只透過 amountText 在前端顯示括號，不污染原始項目說明。
       let detailText;
       if (categoryText === '固定支出' || categoryText === '收入') {
         detailText = itemText;
       } else {
-        detailText = `${datePrefix} ${itemText}${amountText ? ` ${amountText}元` : ''}`;
+        detailText = `${datePrefix} ${itemText}${inputAmountText && amountMode !== 'text' ? ` ${inputAmountText}元` : ''}`;
       }
       const newRecord = {
         month: `${rocYear}年 ${monthNumber}月`,
         category: categoryText,
         detail: detailText,
-        amount: amountText,
+        amount: amountValue.amount,
+        ...(amountValue.amountText ? { amountText: amountValue.amountText } : {}),
         ...(mutationId ? { _pendingMutationId: mutationId } : {})
       };
       cachedData.push(newRecord);
@@ -1763,11 +1800,14 @@
         date: document.getElementById('dateInput').value,
         category: document.getElementById('categoryInput').value,
         item: document.getElementById('itemInput').value,
-        amount: document.getElementById('amountInput').value
+        amount: document.getElementById('amountInput').value,
+        amountMode: getAmountInputMode('amountInput')
       };
       data.item = String(data.item || '').trim();
       data.amount = String(data.amount == null ? '' : data.amount).trim();
       if (!data.date || !data.category || !data.item) return alert('請填寫日期、分類及項目說明；金額可以先留白。');
+      if (data.amountMode === 'text' && isNumericAmountText(data.amount)) return alert('文字模式請輸入中文或非數字文字；數字金額請切回數字模式。');
+      if (handoffToTransit && data.amountMode === 'text') return alert('文字金額不能進行電子票證扣款交接，請切回數字模式並輸入大於 0 的金額。');
       if (handoffToTransit && !isHouseholdExpenseCategory(data.category)) return alert('電子票證交接只適用於支出，收入不能交接扣款。');
       if (handoffToTransit && !(Number(String(data.amount).replace(/,/g, '')) > 0)) return alert('勾選電子票證扣款交接時，請輸入大於 0 的金額。');
       if (handoffToTransit && transitHandoffInProgress) return;
@@ -1828,7 +1868,7 @@
           }
           if (!handoffQueued) {
             setItemDescriptionValue('');
-            document.getElementById('amountInput').value = '';
+            resetAddAmountInput();
             document.getElementById('dateInput').value = getTodayDateString(localStorage.getItem('useTaiwanTime') !== 'false');
             const linePayCheckboxFailed = document.getElementById('openLinePayAfterAdd');
             if (linePayCheckboxFailed) linePayCheckboxFailed.checked = false;
@@ -1853,7 +1893,7 @@
             }
           } catch (linkError) { console.warn('帳目與扣款請求已保存本機，暫時無法寫回帳目狀態欄：', linkError); }
           setItemDescriptionValue('');
-          document.getElementById('amountInput').value = '';
+          resetAddAmountInput();
           document.getElementById('dateInput').value = getTodayDateString(localStorage.getItem('useTaiwanTime') !== 'false');
           const linePayCheckboxFast = document.getElementById('openLinePayAfterAdd');
           if (linePayCheckboxFast) linePayCheckboxFast.checked = false;
@@ -1871,7 +1911,7 @@
         setAddMutationStatus('✅ 本機保存成功，雲端同步正在背景進行…', 'pending', statusToken);
         // 本機佇列與帳目快取已可靠保存；不等待 GAS 網路往返才完成表單，避免慢網路卡住記帳。
         setItemDescriptionValue('');
-        document.getElementById('amountInput').value = '';
+        resetAddAmountInput();
         document.getElementById('dateInput').value = getTodayDateString(localStorage.getItem('useTaiwanTime') !== 'false');
         const linePayCheckbox = document.getElementById('openLinePayAfterAdd');
         if (linePayCheckbox) linePayCheckbox.checked = false;
@@ -2609,7 +2649,7 @@ ${deleteErr.message || deleteErr}`); return false; }
 
     function formatDiffRecord(record) {
       if (!record) return '';
-      return `${escapeHtml(record.month || '')}｜${escapeHtml(record.category || '')}｜${escapeHtml(record.amount == null || record.amount === '' ? '金額空白' : record.amount + ' 元')}<br>${escapeHtml(record.detail || '')}`;
+      return `${escapeHtml(record.month || '')}｜${escapeHtml(record.category || '')}｜${escapeHtml(record.amount == null || record.amount === '' ? '金額空白' : record.amount + ' 元')}<br>${escapeHtml(getRecordDisplayDetail(record) || '')}`;
     }
 
     function renderLedgerDiffResults() {
@@ -2824,7 +2864,7 @@ ${deleteErr.message || deleteErr}`); return false; }
         String(x.row.month || '') === String(record.month || '') &&
         String(x.row.category || '') === String(record.category || '') &&
         String(x.row.detail || '') === String(record.detail || '') &&
-        String(x.row.amount == null ? '' : x.row.amount) === String(record.amount == null ? '' : record.amount)
+        getRecordAmountIdentity(x.row) === getRecordAmountIdentity(record)
       );
       if (matches.length !== 1) {
         alert('本機快取中找不到唯一對應的帳目，為避免修改錯誤紀錄，請重新檢查差異。');
@@ -2834,10 +2874,11 @@ ${deleteErr.message || deleteErr}`); return false; }
       document.getElementById('editMonth').value = record.month || '';
       document.getElementById('editOldCategory').value = record.category || '';
       document.getElementById('editOldDetail').value = record.detail || '';
-      document.getElementById('editOldAmount').value = record.amount == null ? '' : record.amount;
+      document.getElementById('editOldAmount').value = getRecordSourceAmount(record);
       document.getElementById('editMonthDisplay').innerText = `📍 ${record.month || ''}（僅修改本機）`;
-      document.getElementById('editDetailInput').value = record.detail || '';
-      document.getElementById('editAmountInput').value = record.amount == null ? '' : record.amount;
+      document.getElementById('editDetailInput').value = getRecordBaseDetail(record);
+      document.getElementById('editAmountInput').value = getRecordSourceAmount(record);
+      setAmountInputMode('editAmountInput', record.amountText ? 'text' : 'number', { skipConfirm: true, focus: false });
       populateCategorySelect(document.getElementById('editCategoryInput'), record.category || '');
       const title = document.getElementById('editModalTitle');
       if (title) title.textContent = '修正本機差異資料';
@@ -2859,7 +2900,8 @@ ${deleteErr.message || deleteErr}`); return false; }
       const rawDetail = String(document.getElementById('editDetailInput').value || '').trim();
       const newAmount = String(document.getElementById('editAmountInput').value == null ? '' : document.getElementById('editAmountInput').value).trim();
       const originalForAmount = diffLocalEditTarget.originalRecord;
-      const newDetail = syncEditedDetailAmount(rawDetail, originalForAmount.category, newCategory, originalForAmount.amount, newAmount);
+      const newAmountMode = getAmountInputMode('editAmountInput');
+      const newDetail = syncEditedDetailAmount(rawDetail, originalForAmount.category, newCategory, getRecordSourceAmount(originalForAmount), newAmount, originalForAmount.amountText ? 'text' : 'number', newAmountMode);
       if (!newCategory || !newDetail) { alert('請填寫項目說明並選擇分類；金額可以留白。'); return; }
       if (await hasPendingMutations(currentLedger)) {
         alert('目前有待補傳或待核對的操作，無法安全修改本機資料。');
@@ -2876,15 +2918,18 @@ ${deleteErr.message || deleteErr}`); return false; }
           String(x.row.month || '') === String(original.month || '') &&
           String(x.row.category || '') === String(original.category || '') &&
           String(x.row.detail || '') === String(original.detail || '') &&
-          String(x.row.amount == null ? '' : x.row.amount) === String(original.amount == null ? '' : original.amount)
+          getRecordAmountIdentity(x.row) === getRecordAmountIdentity(original)
         );
         if (matches.length !== 1) throw new Error('本機資料已改變或不再唯一，請關閉視窗後重新檢查差異。');
+        const amountValue = normalizeAmountForLocalCache(newAmount, newAmountMode, currentLedger);
         const updatedRecord = {
           ...matches[0].row,
           category: newCategory,
           detail: newDetail,
-          amount: newAmount
+          amount: amountValue.amount
         };
+        if (amountValue.amountText) updatedRecord.amountText = amountValue.amountText;
+        else delete updatedRecord.amountText;
         delete updatedRecord._pendingMutationId;
         cache[matches[0].rowIndex] = updatedRecord;
         localStorage.setItem(getStoreKey('myLedgerData'), JSON.stringify(cache));
@@ -2929,22 +2974,14 @@ ${deleteErr.message || deleteErr}`); return false; }
         String(row.month || '') === String(item.localRecord.month || '') &&
         String(row.category || '') === String(item.localRecord.category || '') &&
         String(row.detail || '') === String(item.localRecord.detail || '') &&
-        String(row.amount == null ? '' : row.amount) === String(item.localRecord.amount == null ? '' : item.localRecord.amount)
+        getRecordAmountIdentity(row) === getRecordAmountIdentity(item.localRecord)
       );
       if (currentMatches.length !== 1) {
         alert('這筆本機資料在檢查後已改變或不再唯一。為避免用過期內容覆蓋雲端，請重新檢查同步差異。');
         return;
       }
       const localRecord = currentMatches[0];
-      const localAmountText = String(localRecord.amount == null ? '' : localRecord.amount).replace(/,/g, '').trim();
-      const cloudAmountText = String(cloudRecord.amount == null ? '' : cloudRecord.amount).replace(/,/g, '').trim();
-      const localAmountNumber = localAmountText === '' ? null : Number(localAmountText);
-      const cloudAmountNumber = cloudAmountText === '' ? null : Number(cloudAmountText);
-      const sameAmount = localAmountText === '' && cloudAmountText === ''
-        ? true
-        : Number.isFinite(localAmountNumber) && Number.isFinite(cloudAmountNumber)
-          ? Math.abs(localAmountNumber - cloudAmountNumber) < 0.000001
-          : localAmountText === cloudAmountText;
+      const sameAmount = getRecordAmountIdentity(localRecord) === getRecordAmountIdentity(cloudRecord);
       const alreadyEqual = String(localRecord.month || '') === String(cloudRecord.month || '') &&
         String(localRecord.category || '') === String(cloudRecord.category || '') &&
         String(localRecord.detail || '') === String(cloudRecord.detail || '') && sameAmount;
@@ -2956,7 +2993,7 @@ ${deleteErr.message || deleteErr}`); return false; }
         setLedgerDiffStatus('✅ 本機資料已修正為與雲端完全一致；雲端原本就是相同內容，無須重複寫入。', 'success');
         return;
       }
-      const confirmText = `確定以本機資料更新雲端這筆帳目？\n\n本機（修復後保留）：\n${localRecord.month}\n${localRecord.category}｜${localRecord.detail}｜${localRecord.amount || '金額空白'}\n\n雲端目前資料：\n${cloudRecord.month}\n${cloudRecord.category}｜${cloudRecord.detail}｜${cloudRecord.amount || '金額空白'}\n\n系統只會修改這筆可唯一配對的雲端紀錄，不會重新下載或覆蓋其他帳目。`;
+      const confirmText = `確定以本機資料更新雲端這筆帳目？\n\n本機（修復後保留）：\n${localRecord.month}\n${localRecord.category}｜${getRecordDisplayDetail(localRecord)}｜${localRecord.amount == null || localRecord.amount === '' ? '金額空白' : localRecord.amount}\n\n雲端目前資料：\n${cloudRecord.month}\n${cloudRecord.category}｜${getRecordDisplayDetail(cloudRecord)}｜${cloudRecord.amount == null || cloudRecord.amount === '' ? '金額空白' : cloudRecord.amount}\n\n系統只會修改這筆可唯一配對的雲端紀錄，不會重新下載或覆蓋其他帳目。`;
       if (!confirm(confirmText)) return;
 
       const repairId = makeLedgerMutationId();
@@ -2967,10 +3004,11 @@ ${deleteErr.message || deleteErr}`); return false; }
         month: cloudRecord.month,
         oldCategory: cloudRecord.category,
         oldDetail: cloudRecord.detail,
-        oldAmount: cloudRecord.amount == null ? '' : String(cloudRecord.amount),
+        oldAmount: getRecordSourceAmount(cloudRecord),
         newCategory: localRecord.category,
         newDetail: localRecord.detail,
-        newAmount: localRecord.amount == null ? '' : String(localRecord.amount)
+        newAmount: getRecordSourceAmount(localRecord),
+        amountMode: localRecord.amountText ? 'text' : 'number'
       };
       const btn = document.querySelector(`[onclick="repairLocalRecordToCloud(${index})"]`);
       if (btn) startButtonLoading(btn, '修復中…');
@@ -3172,6 +3210,118 @@ ${deleteErr.message || deleteErr}`); return false; }
       return Number.isFinite(number) ? 'N:' + String(Math.round(number * 1000000) / 1000000) : 'T:' + raw;
     }
 
+    function getAmountInputMode(inputId) {
+      const input = document.getElementById(inputId);
+      return input && input.dataset.amountMode === 'text' ? 'text' : 'number';
+    }
+
+    function isNumericAmountText(value) {
+      const candidate = String(value == null ? '' : value).trim()
+        .replace(/,/g, '').replace(/元$/, '').replace(/^NT\$/i, '').replace(/^\$/, '').trim();
+      return candidate !== '' && Number.isFinite(Number(candidate));
+    }
+
+    function setAmountInputMode(inputId, mode, options = {}) {
+      const input = document.getElementById(inputId);
+      if (!input) return false;
+      mode = mode === 'text' ? 'text' : 'number';
+      if (mode === 'text' && currentLedger !== 'home' && !options.force) {
+        alert('文字金額目前只開放家用雲帳本；工作室帳本維持原本數字輸入方式。');
+        return false;
+      }
+      const oldMode = getAmountInputMode(inputId);
+      if (oldMode === 'text' && mode === 'number' && String(input.value || '').trim() && !options.skipConfirm && !options.force) {
+        if (!confirm('切換回數字模式會清除目前的文字金額，確定繼續嗎？')) {
+          updateAmountModeButtons(inputId, oldMode);
+          return false;
+        }
+        input.value = '';
+      }
+      input.dataset.amountMode = mode;
+      input.readOnly = mode === 'number';
+      input.inputMode = mode === 'number' ? 'none' : 'text';
+      input.placeholder = mode === 'number' ? '🧮 點擊輸入金額...' : '請輸入中文或文字內容...';
+      input.style.cursor = mode === 'number' ? 'pointer' : 'text';
+      input.style.background = mode === 'number' ? '#F4F8FF' : '#FFFFFF';
+      input.style.color = mode === 'number' ? '#007AFF' : '#263445';
+      input.style.borderColor = mode === 'number' ? '#007AFF' : '#CBD5E1';
+      input.onclick = mode === 'number' ? () => openCalcModal(inputId) : null;
+      updateAmountModeButtons(inputId, mode);
+      if (mode === 'text' && options.focus !== false) input.focus({ preventScroll: true });
+      return true;
+    }
+
+    function updateAmountModeButtons(inputId, mode = getAmountInputMode(inputId)) {
+      const group = document.querySelector(`.amount-mode-switch[data-target="${inputId}"]`);
+      if (!group) return;
+      group.querySelectorAll('button[data-mode]').forEach(button => {
+        const active = button.dataset.mode === mode;
+        button.classList.toggle('is-active', active);
+        button.setAttribute('aria-pressed', active ? 'true' : 'false');
+        button.disabled = currentLedger !== 'home' && button.dataset.mode === 'text';
+      });
+    }
+
+    function updateAmountModeAvailability() {
+      document.querySelectorAll('.amount-mode-switch').forEach(group => {
+        group.style.display = currentLedger === 'home' ? 'grid' : 'none';
+        const inputId = group.dataset.target;
+        if (currentLedger !== 'home' && getAmountInputMode(inputId) === 'text') {
+          setAmountInputMode(inputId, 'number', { skipConfirm: true, force: true, focus: false });
+        }
+        updateAmountModeButtons(inputId);
+      });
+    }
+
+    function getRecordSourceAmount(record) {
+      if (record && record.amountText != null && String(record.amountText).trim() !== '') return String(record.amountText).trim();
+      return record && record.amount != null ? String(record.amount) : '';
+    }
+
+    function getRecordAmountIdentity(record) {
+      if (record && record.amountText != null && String(record.amountText).trim() !== '') {
+        return 'T:' + String(record.amountText).trim();
+      }
+      return normalizeLedgerAmountForMatch(record && record.amount);
+    }
+
+    function normalizeAmountForLocalCache(value, mode, ledgerName) {
+      const raw = String(value == null ? '' : value).trim();
+      if (!raw) return { amount: '', amountText: '' };
+      if (ledgerName === 'home' && mode === 'text') {
+        if (isNumericAmountText(raw)) throw new Error('文字模式請輸入中文或非數字文字；數字請切回數字模式。');
+        return { amount: '0', amountText: raw };
+      }
+      const numeric = Number(raw.replace(/,/g, '').replace(/元$/, '').replace(/^NT\$/i, '').replace(/^\$/, '').trim());
+      if (!Number.isFinite(numeric)) throw new Error('數字模式只能輸入數字，請切換文字模式輸入中文。');
+      return { amount: raw, amountText: '' };
+    }
+
+    function getRecordBaseDetail(record) {
+      let detail = String(record && record.detail != null ? record.detail : '').trim();
+      const amountText = String(record && record.amountText != null ? record.amountText : '').trim();
+      const category = String(record && record.category || '').trim();
+      // 若使用者直接把試算表金額從數字改成中文，說明欄可能還留有系統先前附加的「100元」；顯示及編輯時不再呈現這段過期尾碼，但原始 detail 保留供 GAS 唯一定位。
+      if (amountText && !['固定支出', '收入'].includes(category)) {
+        detail = detail.replace(/\s+-?[\d,]+(?:\.\d+)?元\s*$/, '').trimEnd();
+      }
+      return detail;
+    }
+
+    function getRecordDisplayDetail(record) {
+      const detail = getRecordBaseDetail(record);
+      const amountText = String(record && record.amountText != null ? record.amountText : '').trim();
+      if (!amountText) return detail;
+      const suffix = `（${amountText}）`;
+      return detail.endsWith(suffix) ? detail : detail + suffix;
+    }
+
+    function resetAddAmountInput() {
+      const input = document.getElementById('amountInput');
+      if (input) input.value = '';
+      setAmountInputMode('amountInput', 'number', { skipConfirm: true, force: true, focus: false });
+    }
+
     function findUniqueLocalEditMatches(cache, data) {
       if (!Array.isArray(cache)) return [];
       return cache.map((record, index) => ({ record, index })).filter(entry => {
@@ -3179,7 +3329,7 @@ ${deleteErr.message || deleteErr}`); return false; }
         return String(item.month || '') === String(data.month || '') &&
           String(item.category || '') === String(data.oldCategory || '') &&
           String(item.detail || '') === String(data.oldDetail || '') &&
-          normalizeLedgerAmountForMatch(item.amount) === normalizeLedgerAmountForMatch(data.oldAmount);
+          getRecordAmountIdentity(item) === normalizeLedgerAmountForMatch(data.oldAmount);
       });
     }
 
@@ -3250,7 +3400,7 @@ ${deleteErr.message || deleteErr}`); return false; }
       const keywords = keywordInput.split(/\s+/);
       let filtered = localLedgerData.filter(i => i && i.category !== '系統彙總');
       filtered = filtered.filter(i => {
-        const combinedStr = `${i.month || ''} ${i.category || ''} ${i.detail || ''} ${i.amount || ''}`.toLowerCase();
+        const combinedStr = `${i.month || ''} ${i.category || ''} ${i.detail || ''} ${i.amount || ''} ${i.amountText || ''}`.toLowerCase();
         return keywords.every(kw => combinedStr.includes(kw));
       });
 
@@ -3272,7 +3422,7 @@ ${deleteErr.message || deleteErr}`); return false; }
           const amountRaw = String(item.amount == null ? '' : item.amount).trim();
           const amountDisplay = amountRaw ? `$ ${escapeHtml(amountRaw)}` : '（未填金額）';
           return `<div id="${domId}" class="result-item" data-select-key="${escapeHtml(key)}" data-select-amount="${amount}" data-item="${escapeHtml(safeItem)}" style="display:flex; justify-content:space-between; align-items:center; cursor:pointer; user-select:none; ${selected ? 'background:#E3F2FD; border-left:6px solid #007AFF;' : 'border-left:4px solid #34C759;'}" oncontextmenu="return false;" ontouchstart="startPress(event, this)" ontouchmove="movePress(event)" ontouchend="endPress(event)" onmousedown="startPress(event, this)" onmousemove="movePress(event)" onmouseup="endPress(event)" onmouseleave="endPress(event)" onclick="itemClickFromElement(event, this)">
-            <div style="flex:1; pointer-events:none;">${renderRecordStorageMeta(item.month, item.detail)}<div style="font-size:18px;">${item.category ? `<span class="result-category">${escapeHtml(item.category)}</span>` : ''} ${escapeHtml(item.detail || '')}</div></div>
+            <div style="flex:1; pointer-events:none;">${renderRecordStorageMeta(item.month, item.detail)}<div style="font-size:18px;">${item.category ? `<span class="result-category">${escapeHtml(item.category)}</span>` : ''} ${escapeHtml(getRecordDisplayDetail(item) || '')}</div></div>
             <div class="result-amount" style="text-align:right; pointer-events:none;">${amountDisplay}</div></div>`;
         }).join('');
 
@@ -3406,6 +3556,7 @@ ${deleteErr.message || deleteErr}`); return false; }
       // 一般支出明細會由系統附加民國日期及金額；複製到輸入表單時只帶入原始項目說明。
       if (category !== '固定支出' && category !== '收入') {
         detail = detail.replace(/^\d{2,3}\/\d{1,2}\/\d{1,2}\s*/, '');
+        if (record && record.amountText) detail = detail.replace(/\s+-?[\d,]+(?:\.\d+)?元\s*$/, '').trimEnd();
         const trailingAmount = detail.match(/\s*(-?[\d,]+(?:\.\d+)?)元\s*$/);
         const sourceAmount = String(record && record.amount != null ? record.amount : '').trim();
         if (trailingAmount && sourceAmount) {
@@ -3425,7 +3576,8 @@ ${deleteErr.message || deleteErr}`); return false; }
       const useTaiwanTime = localStorage.getItem('useTaiwanTime') !== 'false';
       document.getElementById('dateInput').value = getTodayDateString(useTaiwanTime);
       populateCategorySelect(document.getElementById('categoryInput'), String(record.category || ''));
-      document.getElementById('amountInput').value = record.amount == null ? '' : String(record.amount);
+      document.getElementById('amountInput').value = getRecordSourceAmount(record);
+      setAmountInputMode('amountInput', record.amountText ? 'text' : 'number', { skipConfirm: true, focus: false });
       setItemDescriptionValue(getCopyDescription(record));
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
@@ -3445,7 +3597,7 @@ ${deleteErr.message || deleteErr}`); return false; }
         month: String(record.month || ''),
         category: String(record.category || ''),
         detail: String(record.detail || ''),
-        amount: String(record.amount == null ? '' : record.amount)
+        amount: getRecordSourceAmount(record)
       };
       const mutationId = makeLedgerMutationId();
       let cache = [];
@@ -3457,7 +3609,7 @@ ${deleteErr.message || deleteErr}`); return false; }
         if (!Array.isArray(cache)) cache = [];
         removedIndex = cache.findIndex(item =>
           String(item.month || '') === data.month && String(item.category || '') === data.category &&
-          String(item.detail || '') === data.detail && String(item.amount == null ? '' : item.amount) === data.amount
+          String(item.detail || '') === data.detail && getRecordAmountIdentity(item) === normalizeLedgerAmountForMatch(data.amount)
         );
         if (removedIndex >= 0) removedRecord = cache.splice(removedIndex, 1)[0];
         await putPendingMutation({
@@ -3561,7 +3713,7 @@ ${deleteErr.message || deleteErr}`); return false; }
 
     // 一般支出的「項目說明」尾端會附帶金額（例如：2026/12/02 午餐 100元）。
     // 編輯金額時同步更新這段文字，避免試算表金額已變更、項目說明卻仍顯示舊金額。
-    function syncEditedDetailAmount(detail, oldCategory, newCategory, oldAmount, newAmount) {
+    function syncEditedDetailAmount(detail, oldCategory, newCategory, oldAmount, newAmount, oldAmountMode = 'number', newAmountMode = 'number') {
       let text = String(detail == null ? '' : detail).trim();
       const isGeneralExpense = category => !['固定支出', '收入'].includes(String(category || '').trim());
       const oldIsGeneral = isGeneralExpense(oldCategory);
@@ -3574,7 +3726,10 @@ ${deleteErr.message || deleteErr}`); return false; }
       };
 
       // 舊分類為一般支出時，移除系統原先附加的舊金額尾碼。
-      if (oldIsGeneral) {
+      if (oldIsGeneral && oldAmountMode === 'text') {
+        text = text.replace(/\s+-?[\d,]+(?:\.\d+)?元\s*$/, '').trimEnd();
+      }
+      if (oldIsGeneral && oldAmountMode !== 'text') {
         const oldAmountText = cleanAmount(oldAmount);
         if (oldAmountText) {
           const oldSuffix = oldAmountText + '元';
@@ -3583,7 +3738,7 @@ ${deleteErr.message || deleteErr}`); return false; }
       }
 
       // 新分類為一般支出時，依新金額重新附加尾碼；金額留白則不附加。
-      if (newIsGeneral) {
+      if (newIsGeneral && newAmountMode !== 'text') {
         const newAmountText = cleanAmount(newAmount);
         if (newAmountText) text = text.replace(/\s+$/, '') + (text ? ' ' : '') + newAmountText + '元';
       }
@@ -3595,15 +3750,16 @@ ${deleteErr.message || deleteErr}`); return false; }
       document.getElementById('editMonth').value = i.month || '';
       document.getElementById('editOldCategory').value = i.category || '';
       document.getElementById('editOldDetail').value = i.detail || '';
-      document.getElementById('editOldAmount').value = i.amount == null ? '' : i.amount;
+      document.getElementById('editOldAmount').value = getRecordSourceAmount(i);
       const editMonthDisplay = document.getElementById('editMonthDisplay');
       editMonthDisplay.innerText = getRecordStorageDescription(i.month, i.detail);
       editMonthDisplay.style.whiteSpace = 'pre-line';
       editMonthDisplay.style.fontSize = '14px';
       editMonthDisplay.style.lineHeight = '1.55';
       editMonthDisplay.style.color = getRecordStorageDateInfo(i.month, i.detail).mismatch ? '#A16207' : '#888';
-      document.getElementById('editDetailInput').value = i.detail || '';
-      document.getElementById('editAmountInput').value = i.amount == null ? '' : i.amount;
+      document.getElementById('editDetailInput').value = getRecordBaseDetail(i);
+      document.getElementById('editAmountInput').value = getRecordSourceAmount(i);
+      setAmountInputMode('editAmountInput', i.amountText ? 'text' : 'number', { skipConfirm: true, focus: false });
       populateCategorySelect(document.getElementById('editCategoryInput'), i.category || '');
       const editModal = document.getElementById('editModal');
       const editCard = editModal.querySelector('.modal-card');
@@ -3649,13 +3805,16 @@ ${deleteErr.message || deleteErr}`); return false; }
         newCategory: document.getElementById('editCategoryInput').value,
         newDetail: document.getElementById('editDetailInput').value,
         newAmount: document.getElementById('editAmountInput').value,
+        amountMode: getAmountInputMode('editAmountInput'),
         // 由 GAS 再確認雲端只有唯一一筆符合，避免重複內容時誤改第一筆。
         requireUniqueMatch: true
       };
-      d.newDetail = syncEditedDetailAmount(
-        String(d.newDetail || '').trim(), d.oldCategory, d.newCategory, d.oldAmount, d.newAmount
-      );
       d.newAmount = String(d.newAmount == null ? '' : d.newAmount).trim();
+      d.newDetail = syncEditedDetailAmount(
+        String(d.newDetail || '').trim(), d.oldCategory, d.newCategory, d.oldAmount, d.newAmount,
+        normalizeLedgerAmountForMatch(d.oldAmount).startsWith('T:') ? 'text' : 'number', d.amountMode
+      );
+      if (d.amountMode === 'text' && isNumericAmountText(d.newAmount)) return alert('文字模式請輸入中文或非數字文字；數字金額請切回數字模式。');
       if (!d.newDetail || !d.newCategory) return alert('請填寫項目說明並選擇分類；金額可以先留白。');
 
       // 嚴格確認本機唯一目標。找不到或有重複時，絕不建立補傳操作，也不呼叫 GAS。
@@ -3708,13 +3867,16 @@ ${deleteErr.message || deleteErr}`); return false; }
         });
 
         const updatedCache = latestCache.slice();
+        const newAmountValue = normalizeAmountForLocalCache(d.newAmount, d.amountMode, currentLedger);
         updatedCache[latestIndex] = {
           ...updatedCache[latestIndex],
           category: d.newCategory,
           detail: d.newDetail,
-          amount: d.newAmount,
+          amount: newAmountValue.amount,
+          ...(newAmountValue.amountText ? { amountText: newAmountValue.amountText } : {}),
           _pendingMutationId: mutationId
         };
+        if (!newAmountValue.amountText) delete updatedCache[latestIndex].amountText;
         try {
           await saveLedgerCache(currentLedger, updatedCache);
         } catch (cacheError) {
@@ -3763,7 +3925,7 @@ ${deleteErr.message || deleteErr}`); return false; }
       };
       const deleteTarget = localLedgerData.find(item =>
         String(item.month || '') === String(d.month) && String(item.category || '') === String(d.category) &&
-        String(item.detail || '') === String(d.detail) && String(item.amount == null ? '' : item.amount) === String(d.amount)
+        String(item.detail || '') === String(d.detail) && getRecordAmountIdentity(item) === normalizeLedgerAmountForMatch(d.amount)
       ) || { month: d.month, category: d.category, detail: d.detail, amount: d.amount };
       if (await hasPendingMutationConflict(currentLedger, deleteTarget)) {
         alert('這筆帳目本身仍有待同步操作，為避免刪除順序造成資料錯置，請等這筆帳目同步完成後再刪除。其他不同帳目的操作不受影響。');
@@ -3778,7 +3940,7 @@ ${deleteErr.message || deleteErr}`); return false; }
       try {
         const idx = localLedgerData.findIndex(item =>
           String(item.month || '') === String(d.month) && String(item.category || '') === String(d.category) &&
-          String(item.detail || '') === String(d.detail) && String(item.amount == null ? '' : item.amount) === String(d.amount)
+          String(item.detail || '') === String(d.detail) && getRecordAmountIdentity(item) === normalizeLedgerAmountForMatch(d.amount)
         );
         const removedRecord = idx >= 0 ? { ...localLedgerData[idx] } : null;
         await putPendingMutation({
@@ -3979,7 +4141,12 @@ ${deleteErr.message || deleteErr}`); return false; }
     let calculatorHasPendingWork = false;
     let calculatorLeaveContinuation = null;
     let calculatorLeaveFocusTarget = null;
+    // 初始載入時固定為數字模式；工作室帳本不顯示文字模式。
+    setAmountInputMode('amountInput', 'number', { skipConfirm: true, force: true, focus: false });
+    setAmountInputMode('editAmountInput', 'number', { skipConfirm: true, force: true, focus: false });
+    updateAmountModeAvailability();
     let calculatorReplayClick = false;
+    let calculatorBlockedSelect = null;
 
     function hasCalculatorBinaryOperator(expr) {
       return /(?:\d|\.)[+\-×÷*/]/.test(String(expr || ''));
@@ -4119,13 +4286,36 @@ ${deleteErr.message || deleteErr}`); return false; }
       }
       calculatorLeaveContinuation = null;
       calculatorLeaveFocusTarget = null;
+      calculatorBlockedSelect = null;
       if (calculatorActiveInput && calculatorActiveInput.isConnected) {
         calculatorActiveInput.focus({ preventScroll: true });
         requestAnimationFrame(positionHouseholdEditCard);
       }
     }
 
-    function abandonCalculatorAndContinue() {
+    function completeCalculatorAndContinue() {
+      if (!calculatorActiveInput) return;
+      const expression = String(calculatorExpression || '').trim();
+      let result = '';
+      try {
+        if (expression !== '') {
+          result = calculatorEvaluated
+            ? Number(expression)
+            : evaluateCalculatorExpression(expression);
+          if (result === null || !Number.isFinite(result)) throw new Error('目前的算式尚未完成或無法計算，請返回計算機修正。');
+        }
+        const minAttr = calculatorActiveInput.getAttribute('min');
+        const min = minAttr == null || minAttr === '' ? 0 : Number(minAttr);
+        if (result !== '' && result < min) throw new Error(`金額不可小於 ${min}。`);
+      } catch (error) {
+        alert(error.message || '無法完成目前算式，請返回計算機檢查。');
+        return;
+      }
+
+      const input = calculatorActiveInput;
+      input.value = result === '' ? '' : String(result);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
       const continuation = calculatorLeaveContinuation;
       const focusTarget = calculatorLeaveFocusTarget;
       const dialog = document.getElementById('calculatorLeaveConfirm');
@@ -4135,13 +4325,20 @@ ${deleteErr.message || deleteErr}`); return false; }
       }
       calculatorLeaveContinuation = null;
       calculatorLeaveFocusTarget = null;
-      closeCalcModal(true);
+      const blockedSelect = calculatorBlockedSelect;
+      calculatorBlockedSelect = null;
+      closeCalcModal(false);
       if (typeof continuation === 'function') {
         continuation();
+      } else if (blockedSelect && blockedSelect.isConnected) {
+        replayCalculatorAction(blockedSelect);
       } else if (focusTarget && focusTarget.isConnected && !focusTarget.disabled) {
         focusTarget.focus({ preventScroll: true });
       }
     }
+
+    // 舊函式名稱保留相容，實際行為已改為完成金額後繼續。
+    function abandonCalculatorAndContinue() { completeCalculatorAndContinue(); }
 
     function closeCalcModal(restoreOriginal = true) {
       if (restoreOriginal && calculatorActiveInput && calculatorActiveInput.isConnected) {
@@ -4212,10 +4409,68 @@ ${deleteErr.message || deleteErr}`); return false; }
         alert(error.message || '無法計算，請檢查算式。');
       }
     }
-    // 在其他功能的 click handler 執行前攔截：若計算機已輸入內容但尚未完成，先詢問是否放棄。
-    document.addEventListener('click', event => {
-      if (!calculatorActiveInput || calculatorReplayClick || calculatorLeavePromptIsOpen()) return;
+    function replayCalculatorAction(actionable) {
+      if (!actionable || !actionable.isConnected || actionable.disabled) return;
+      if (actionable instanceof HTMLSelectElement) {
+        actionable.focus({ preventScroll: true });
+        // 使用者剛按下「完成並繼續」，此時仍在使用者手勢內；showPicker 可重新開啟原生選單。
+        if (typeof actionable.showPicker === 'function') {
+          try { actionable.showPicker(); return; } catch (pickerError) {}
+        }
+      }
+      calculatorReplayClick = true;
+      try { actionable.click(); }
+      finally { calculatorReplayClick = false; }
+    }
+
+    function interceptCalculatorPointer(event) {
+      if (!calculatorActiveInput || calculatorReplayClick) return;
       const targetElement = event.target instanceof Element ? event.target : null;
+      if (!targetElement) return;
+
+      // 提示視窗開啟後，只允許操作提示視窗本身；底下的按鈕、欄位及選單全部鎖住。
+      if (calculatorLeavePromptIsOpen()) {
+        if (!targetElement.closest('#calculatorLeaveConfirm')) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation();
+        }
+        return;
+      }
+
+      if (targetElement.closest('#amountCalculatorDock, #calculatorLeaveConfirm')) return;
+      const actionable = targetElement.closest('button, a, input, select, textarea, label, [onclick], [role="button"], .tab');
+      if (!actionable || actionable === calculatorActiveInput) return;
+
+      // 尚未輸入任何計算內容時，直接關閉計算機並讓原操作繼續，不多問一次。
+      if (!calculatorHasPendingWork) {
+        closeCalcModal(true);
+        return;
+      }
+
+      event.preventDefault();
+      event.stopPropagation();
+      if (typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation();
+      if (actionable instanceof HTMLSelectElement) calculatorBlockedSelect = actionable;
+      requestCalculatorLeave(() => replayCalculatorAction(actionable));
+    }
+    // pointerdown 發生在原生 select 展開、focusin 及 click handler 之前；同時攔截其他按鈕，避免它們先執行。
+    document.addEventListener('pointerdown', interceptCalculatorPointer, true);
+    if (typeof PointerEvent !== 'function') document.addEventListener('mousedown', interceptCalculatorPointer, true);
+
+    // 鍵盤輔助及未觸發 pointerdown 的情況仍由 click capture 保護。
+    document.addEventListener('click', event => {
+      if (calculatorReplayClick) return;
+      const targetElement = event.target instanceof Element ? event.target : null;
+      if (calculatorLeavePromptIsOpen()) {
+        if (!targetElement || !targetElement.closest('#calculatorLeaveConfirm')) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation();
+        }
+        return;
+      }
+      if (!calculatorActiveInput) return;
       if (!targetElement || targetElement.closest('#amountCalculatorDock, #calculatorLeaveConfirm')) return;
       if (targetElement === calculatorActiveInput) return;
       const actionable = targetElement.closest('button, a, input, select, textarea, label, [onclick], [role="button"], .tab');
@@ -4227,12 +4482,8 @@ ${deleteErr.message || deleteErr}`); return false; }
       event.preventDefault();
       event.stopPropagation();
       if (typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation();
-      requestCalculatorLeave(() => {
-        if (!actionable.isConnected || actionable.disabled) return;
-        calculatorReplayClick = true;
-        try { actionable.click(); }
-        finally { calculatorReplayClick = false; }
-      });
+      if (actionable instanceof HTMLSelectElement) calculatorBlockedSelect = actionable;
+      requestCalculatorLeave(() => replayCalculatorAction(actionable));
     }, true);
 
     document.addEventListener('focusin', event => {
