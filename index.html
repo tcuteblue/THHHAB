@@ -1728,12 +1728,26 @@
       const amountMode = ledgerName === 'home' && data.amountMode === 'text' ? 'text' : 'number';
       const amountValue = normalizeAmountForLocalCache(inputAmountText, amountMode, ledgerName);
       const datePrefix = `${rocYear}/${String(monthNumber).padStart(2, '0')}/${String(dayNumber).padStart(2, '0')}`;
-      // 一般支出維持日期前綴；數字金額沿用「xx元」尾碼，文字金額只透過 amountText 在前端顯示括號，不污染原始項目說明。
+      // 固定支出維持原本格式；家用帳本的收入與一般支出一樣，
+      // 說明欄存放「日期 項目 金額元」，文字金額仍只透過 amountText 顯示括號。
       let detailText;
-      if (categoryText === '固定支出' || categoryText === '收入') {
+      const isHomeIncome = ledgerName === 'home' && categoryText === '收入';
+      const keepPlainDetail = categoryText === '固定支出' || (categoryText === '收入' && !isHomeIncome);
+      if (keepPlainDetail) {
         detailText = itemText;
       } else {
-        detailText = `${datePrefix} ${itemText}${inputAmountText && amountMode !== 'text' ? ` ${inputAmountText}元` : ''}`;
+        let amountSuffix = '';
+        if (inputAmountText && amountMode !== 'text') {
+          // 收入說明需與 GAS 寫入的數字格式一致，避免 1,000 與 1000 造成同步比對差異。
+          let suffixValue = inputAmountText;
+          if (isHomeIncome) {
+            const cleaned = inputAmountText.replace(/,/g, '').replace(/元$/, '').replace(/^NT\$/i, '').replace(/^\$/, '').trim();
+            const numeric = Number(cleaned);
+            if (Number.isFinite(numeric)) suffixValue = String(numeric);
+          }
+          amountSuffix = ` ${suffixValue}元`;
+        }
+        detailText = `${datePrefix} ${itemText}${amountSuffix}`;
       }
       const newRecord = {
         month: `${rocYear}年 ${monthNumber}月`,
@@ -3301,8 +3315,10 @@ ${deleteErr.message || deleteErr}`); return false; }
       let detail = String(record && record.detail != null ? record.detail : '').trim();
       const amountText = String(record && record.amountText != null ? record.amountText : '').trim();
       const category = String(record && record.category || '').trim();
-      // 若使用者直接把試算表金額從數字改成中文，說明欄可能還留有系統先前附加的「100元」；顯示及編輯時不再呈現這段過期尾碼，但原始 detail 保留供 GAS 唯一定位。
-      if (amountText && !['固定支出', '收入'].includes(category)) {
+      // 固定支出沒有系統金額尾碼；其他格式化帳目若金額已改為中文，
+      // 顯示及編輯時移除說明欄可能殘留的舊數字尾碼，原始 detail 仍供 GAS 唯一定位。
+      const incomeUsesExpenseFormat = category === '收入' && currentLedger === 'home';
+      if (amountText && (category !== '固定支出') && (category !== '收入' || incomeUsesExpenseFormat)) {
         detail = detail.replace(/\s+-?[\d,]+(?:\.\d+)?元\s*$/, '').trimEnd();
       }
       return detail;
@@ -3553,8 +3569,10 @@ ${deleteErr.message || deleteErr}`); return false; }
     function getCopyDescription(record) {
       let detail = String(record && record.detail != null ? record.detail : '').trim();
       const category = String(record && record.category || '').trim();
-      // 一般支出明細會由系統附加民國日期及金額；複製到輸入表單時只帶入原始項目說明。
-      if (category !== '固定支出' && category !== '收入') {
+      // 一般支出及家用帳本收入明細會由系統附加民國日期及金額；
+      // 複製到輸入表單時只帶入原始項目說明，避免把舊日期、舊金額帶進新帳目。
+      const incomeUsesExpenseFormat = category === '收入' && currentLedger === 'home';
+      if (category !== '固定支出' && (category !== '收入' || incomeUsesExpenseFormat)) {
         detail = detail.replace(/^\d{2,3}\/\d{1,2}\/\d{1,2}\s*/, '');
         if (record && record.amountText) detail = detail.replace(/\s+-?[\d,]+(?:\.\d+)?元\s*$/, '').trimEnd();
         const trailingAmount = detail.match(/\s*(-?[\d,]+(?:\.\d+)?)元\s*$/);
@@ -3711,13 +3729,16 @@ ${deleteErr.message || deleteErr}`); return false; }
       if (recordFilterHasRun) renderFilteredRecords(false);
     }
 
-    // 一般支出的「項目說明」尾端會附帶金額（例如：2026/12/02 午餐 100元）。
-    // 編輯金額時同步更新這段文字，避免試算表金額已變更、項目說明卻仍顯示舊金額。
+    // 一般支出及家用帳本收入的「項目說明」尾端會附帶金額（例如：115/12/21 薪資 35000元）。
+    // 編輯金額時同步更新尾碼；日期前綴保留不變。
     function syncEditedDetailAmount(detail, oldCategory, newCategory, oldAmount, newAmount, oldAmountMode = 'number', newAmountMode = 'number') {
       let text = String(detail == null ? '' : detail).trim();
-      const isGeneralExpense = category => !['固定支出', '收入'].includes(String(category || '').trim());
-      const oldIsGeneral = isGeneralExpense(oldCategory);
-      const newIsGeneral = isGeneralExpense(newCategory);
+      const usesDateAmountFormat = category => {
+        const name = String(category || '').trim();
+        return name !== '固定支出' && (name !== '收入' || currentLedger === 'home');
+      };
+      const oldIsGeneral = usesDateAmountFormat(oldCategory);
+      const newIsGeneral = usesDateAmountFormat(newCategory);
       const cleanAmount = value => {
         const raw = String(value == null ? '' : value).trim().replace(/,/g, '').replace(/元$/, '').replace(/^NT\$/i, '').replace(/^\$/, '').trim();
         if (!raw) return '';
