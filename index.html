@@ -1,10 +1,11 @@
 <!DOCTYPE html>
-<!-- 家用雲帳本前端版本：2026.12.29-HANDOFF-20261229-02（基於 HANDOFF-20261227-01） -->
+<!-- 家用雲帳本前端版本：2026.12.30-HANDOFF-20261228-04-H（基準 commit 7b0e389；僅前端修正） -->
 <html lang="zh-TW">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>家用雲帳本</title>
+  <!-- HANDOFF-20261228-04-H：基準 commit 7b0e389；僅前端修正 -->
   
   <link rel="icon" href="icon.ico" type="image/x-icon">
   <link rel="apple-touch-icon" href="icon.ico">
@@ -198,6 +199,13 @@
     #amountCalculatorDock .calc-key.equals { grid-column:4; grid-row:4 / span 2; background:#E8F5E9; color:#2E7D32; border-color:#C8E6C9; font-size:17px; white-space:nowrap; }
     #amountCalculatorDock .calc-key.equals.is-calc { background:#007AFF; color:#fff; border-color:#007AFF; font-size:22px; }
     #editModal .modal-card { transition:transform .22s ease; }
+    .household-edit-payment-options { display:flex; flex-direction:column; gap:7px; }
+    .household-edit-payment-choice { display:flex; align-items:center; gap:10px; margin:0; padding:9px 10px; border:1px solid #DCE5EF; border-radius:9px; background:#fff; color:#334155; font-size:15px; font-weight:700; cursor:pointer; }
+    .household-edit-payment-choice input[type="radio"] { width:19px; height:19px; flex:0 0 19px; margin:0; padding:0; accent-color:#2563EB; }
+    .household-edit-payment-choice:has(input:disabled) { opacity:.55; cursor:not-allowed; }
+    #householdEditPaymentStatus[data-state="error"] { background:#FFF1F2 !important; color:#9F1239 !important; }
+    #householdEditPaymentStatus[data-state="success"] { background:#ECFDF3 !important; color:#166534 !important; }
+    #householdEditPaymentStatus[data-state="warning"] { background:#FFF7ED !important; color:#9A3412 !important; }
     @media(max-height:700px){ #amountCalculatorDock .calc-grid{grid-template-rows:repeat(5,35px);gap:4px;} #amountCalculatorDock .calc-key{font-size:18px;} #amountCalculatorDock .calc-key.equals{font-size:15px;} #amountCalculatorDock .calc-key.equals.is-calc{font-size:20px;} }
     @media(max-width:420px){ #amountCalculatorDock{padding-left:9px;padding-right:9px;} }
     @media (max-width: 360px) {
@@ -458,7 +466,7 @@
       <input type="hidden" id="editMonth"><input type="hidden" id="editOldCategory"><input type="hidden" id="editOldDetail"><input type="hidden" id="editOldAmount">
       <div style="text-align: center; color: #888; margin-bottom: 15px; font-size: 18px; font-weight: bold;" id="editMonthDisplay"></div>
       <label style="margin-top: 0;">🏷️ 分類</label>
-      <select id="editCategoryInput"></select>
+      <select id="editCategoryInput" onchange="updateHouseholdEditPaymentCategory()"></select>
       <label>📝 項目說明</label>
       <input type="text" id="editDetailInput">
       <label>💰 金額 (元)</label>
@@ -467,6 +475,14 @@
         <button type="button" data-mode="text" aria-pressed="false" onclick="setAmountInputMode('editAmountInput','text')">文字</button>
       </div>
       <input type="text" id="editAmountInput" data-amount-mode="number" readonly style="cursor: pointer; background: #F4F8FF; color: #007AFF; font-weight: bold; text-align: center;" onclick="openCalcModal('editAmountInput')">
+      <section id="householdEditPaymentOptions" class="household-edit-payment-options" style="display:none; margin-top:16px; padding:13px; border:1px solid #D8E2EE; border-radius:12px; background:#F8FAFC;">
+        <div style="font-size:16px; font-weight:800; color:#334155; margin-bottom:8px;">付款方式（僅在明確選擇後才會執行）</div>
+        <label class="household-edit-payment-choice" for="editPaymentKeep"><input type="radio" id="editPaymentKeep" name="householdEditPaymentChoice" value="keep" checked onchange="onHouseholdEditPaymentChoiceChanged(this.value)"><span id="editPaymentKeepLabel">不變更付款方式</span></label>
+        <label class="household-edit-payment-choice" for="editPaymentTransit"><input type="radio" id="editPaymentTransit" name="householdEditPaymentChoice" value="transit" onchange="onHouseholdEditPaymentChoiceChanged(this.value)"><span id="editPaymentTransitLabel">選卡扣款</span></label>
+        <label class="household-edit-payment-choice" for="editPaymentLinePay"><input type="radio" id="editPaymentLinePay" name="householdEditPaymentChoice" value="linepay" onchange="onHouseholdEditPaymentChoiceChanged(this.value)"><span>Line Pay</span></label>
+        <div id="householdEditPaymentStatus" role="status" aria-live="polite" style="margin-top:9px; padding:9px 10px; border-radius:8px; background:#EEF4FA; color:#475569; font-size:13px; line-height:1.55; white-space:pre-line;">正在查詢此筆支出的電子票證交接狀態…</div>
+        <button id="householdEditPaymentRetry" type="button" onclick="retryHouseholdEditPaymentStatus()" style="display:none; margin-top:8px; padding:9px 12px; font-size:14px;">重新查詢付款狀態</button>
+      </section>
       <div class="modal-actions" style="margin-top: 25px;">
         <button id="deleteEditBtn" type="button" style="background: #FF3B30; margin-top: 0; flex: 1; font-size: 16px;" onclick="confirmDeleteFromEdit()">🗑️ 刪除紀錄</button>
         <button id="saveEditBtn" type="button" style="background: #34A853; margin-top: 0; flex: 1; font-size: 16px;" onclick="saveEditRecord()">💾 儲存修改</button>
@@ -830,6 +846,7 @@
         let changed = false;
         data.forEach(item => {
           if (item && item._pendingMutationId === mutationId) {
+            if (ledgerName === 'home' && String(item.category || '') !== '收入' && !item.transitSourceRecordId) item.transitSourceRecordId = String(mutationId);
             delete item._pendingMutationId;
             changed = true;
           }
@@ -1756,6 +1773,7 @@
         detail: detailText,
         amount: amountValue.amount,
         ...(amountValue.amountText ? { amountText: amountValue.amountText } : {}),
+        ...(ledgerName === 'home' && categoryText !== '收入' && mutationId ? { transitSourceRecordId: String(mutationId) } : {}),
         ...(mutationId ? { _pendingMutationId: mutationId } : {})
       };
       cachedData.push(newRecord);
@@ -1948,7 +1966,10 @@
           console.warn('背景補傳稍後重試：', err);
           setAddMutationStatus('✅ 本機保存成功；背景同步暫時無法確認，待補傳紀錄仍保留。請勿重複新增，稍後到設定頁查看狀態。', 'warning', statusToken);
         });
-        if (openLinePayAfterAdd) window.location.href = 'https://line.me/R/pay/';
+        if (openLinePayAfterAdd) {
+          if (ledgerAtSubmission === 'home') householdStorePaymentMeta(mutationId, { method: 'linepay', status: 'linepay-selected', linePayLaunchedAt: new Date().toISOString(), requestId: '' });
+          window.location.href = 'https://line.me/R/pay/';
+        }
       } catch (err) {
         console.error('新增帳目保存失敗：', err);
         if (localSaved) {
@@ -2893,6 +2914,9 @@ ${deleteErr.message || deleteErr}`); return false; }
         return;
       }
       diffLocalEditTarget = { diffIndex: index, localIndex: matches[0].rowIndex, originalRecord: { ...matches[0].row } };
+      householdEditPaymentContext = null;
+      const editPaymentOptions = document.getElementById('householdEditPaymentOptions');
+      if (editPaymentOptions) editPaymentOptions.style.display = 'none';
       document.getElementById('editMonth').value = record.month || '';
       document.getElementById('editOldCategory').value = record.category || '';
       document.getElementById('editOldDetail').value = record.detail || '';
@@ -3774,7 +3798,661 @@ ${deleteErr.message || deleteErr}`); return false; }
       return text;
     }
 
+    // 家用舊明細付款編輯：只使用原支出 sourceRecordId；不新增家庭支出、不在普通編輯時觸發付款。
+    let householdEditPaymentContext = null;
+    let householdEditPaymentQueryToken = 0;
+    let householdEditPaymentSaveLocked = false;
+    const HOUSEHOLD_TRANSIT_SOURCE_RECORD_INDEX_KEY = 'household_transit_source_record_index_v1';
+    const HOUSEHOLD_TRANSIT_PAYMENT_META_KEY = 'household_transit_payment_meta_v1';
+    const HOUSEHOLD_TRANSIT_RECEIPT_MAP_KEY = 'household_transit_payment_receipts_v1';
+
+    function householdSafeReadObject(key) {
+      try { const value = JSON.parse(localStorage.getItem(key) || '{}'); return value && typeof value === 'object' && !Array.isArray(value) ? value : {}; }
+      catch (e) { return {}; }
+    }
+    function householdReadPaymentMeta() { return householdSafeReadObject(HOUSEHOLD_TRANSIT_PAYMENT_META_KEY); }
+    function householdWritePaymentMeta(map) { localStorage.setItem(HOUSEHOLD_TRANSIT_PAYMENT_META_KEY, JSON.stringify(map || {})); }
+    function householdReadSourceIdIndex() { return householdSafeReadObject(HOUSEHOLD_TRANSIT_SOURCE_RECORD_INDEX_KEY); }
+    function householdWriteSourceIdIndex(map) { localStorage.setItem(HOUSEHOLD_TRANSIT_SOURCE_RECORD_INDEX_KEY, JSON.stringify(map || {})); }
+    function householdReadReceiptMap() { return householdSafeReadObject(HOUSEHOLD_TRANSIT_RECEIPT_MAP_KEY); }
+    function householdRecordIdentityText(record) {
+      const item = record || {};
+      return JSON.stringify([
+        String(item.month || '').trim(), String(item.category || '').trim(),
+        String(item.detail || '').trim(), getRecordAmountIdentity(item)
+      ]);
+    }
+    function householdHashText(value, seed) {
+      let hash = seed >>> 0;
+      const text = String(value);
+      for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193) >>> 0;
+      return ('00000000' + hash.toString(16)).slice(-8);
+    }
+    function householdBuildStableSourceRecordId(record, rows, rowIndex) {
+      const identity = householdRecordIdentityText(record);
+      const list = Array.isArray(rows) ? rows : [];
+      let ordinal = 0;
+      const stop = Number.isInteger(rowIndex) && rowIndex >= 0 ? Math.min(rowIndex, list.length) : list.length;
+      for (let i = 0; i < stop; i++) if (householdRecordIdentityText(list[i]) === identity) ordinal++;
+      const signature = identity + '#duplicate-' + ordinal;
+      const index = householdReadSourceIdIndex();
+      if (index[signature]) return String(index[signature]);
+      const id = 'hhl_record_' + householdHashText(signature, 0x811c9dc5) + householdHashText(signature, 0x9e3779b9);
+      index[signature] = id;
+      householdWriteSourceIdIndex(index);
+      return id;
+    }
+    function householdFindLocalRowForRecord(record, rows) {
+      const data = Array.isArray(rows) ? rows : [];
+      const matches = data.map((row, index) => ({ row, index })).filter(entry =>
+        String(entry.row.month || '') === String(record.month || '') &&
+        String(entry.row.category || '') === String(record.category || '') &&
+        String(entry.row.detail || '') === String(record.detail || '') &&
+        getRecordAmountIdentity(entry.row) === getRecordAmountIdentity(record)
+      );
+      return matches.length === 1 ? matches[0] : null;
+    }
+    function householdEnsureSourceRecordId(record) {
+      const ledgerKey = getStoreKeyForLedger('home', 'myLedgerData');
+      let rows = [];
+      try { rows = JSON.parse(localStorage.getItem(ledgerKey) || '[]'); } catch (e) { throw new Error('家用帳目快取無法讀取，不能安全建立原始支出識別碼。'); }
+      if (!Array.isArray(rows)) throw new Error('家用帳目快取格式錯誤，不能安全建立原始支出識別碼。');
+      const matched = householdFindLocalRowForRecord(record, rows);
+      if (!matched) throw new Error('找不到唯一的原始家庭支出，不能建立付款交接。');
+      const row = matched.row;
+      let sourceRecordId = String(row.transitSourceRecordId || record.transitSourceRecordId || '').trim();
+      if (!sourceRecordId && row.transitRequestId) {
+        const queued = embeddedTicketReadQueue().find(item => String(item.requestId || '') === String(row.transitRequestId));
+        if (queued && queued.sourceRecordId) sourceRecordId = String(queued.sourceRecordId);
+      }
+      if (!sourceRecordId && row.transitPaymentReceipt && row.transitPaymentReceipt.sourceRecordId) {
+        sourceRecordId = String(row.transitPaymentReceipt.sourceRecordId);
+      }
+      if (!sourceRecordId && row._pendingMutationId) sourceRecordId = String(row._pendingMutationId);
+      if (!sourceRecordId) sourceRecordId = householdBuildStableSourceRecordId(row, rows, matched.index);
+      row.transitSourceRecordId = sourceRecordId;
+      localStorage.setItem(ledgerKey, JSON.stringify(rows));
+      if (currentLedger === 'home') { localLedgerData = rows; }
+      return sourceRecordId;
+    }
+    function householdRememberSourceRecordAlias(sourceRecordId, record, rows, rowIndex) {
+      if (!sourceRecordId || !record) return;
+      const identity = householdRecordIdentityText(record);
+      let ordinal = 0;
+      const list = Array.isArray(rows) ? rows : [];
+      const stop = Number.isInteger(rowIndex) && rowIndex >= 0 ? Math.min(rowIndex, list.length) : list.length;
+      for (let i = 0; i < stop; i++) if (householdRecordIdentityText(list[i]) === identity) ordinal++;
+      const index = householdReadSourceIdIndex();
+      index[identity + '#duplicate-' + ordinal] = String(sourceRecordId);
+      householdWriteSourceIdIndex(index);
+    }
+    function householdFindRequestBySourceRecordId(sourceRecordId) {
+      return embeddedTicketReadQueue().filter(item =>
+        String(item && item.source || EMBEDDED_TICKET_SOURCE) === 'household-cloud-ledger' &&
+        String(item && item.sourceRecordId || '') === String(sourceRecordId || '')
+      );
+    }
+    function householdHasDeleteOutboxForSourceRecord(sourceRecordId) {
+      return embeddedTicketReadDeleteOutbox().some(item => String(item && item.item && item.item.sourceRecordId || '') === String(sourceRecordId || ''));
+    }
+    function householdHasLocalTransactionForSourceRecord(sourceRecordId) {
+      const sourceId = String(sourceRecordId || '');
+      if (!sourceId) return false;
+      const queue = householdFindRequestBySourceRecordId(sourceId);
+      const requestIds = new Set(queue.map(item => String(item.requestId || '')).filter(Boolean));
+      const meta = householdReadPaymentMeta()[sourceId] || {};
+      if (meta.requestId) requestIds.add(String(meta.requestId));
+      try {
+        const rows = JSON.parse(localStorage.getItem(getStoreKeyForLedger('home', 'myLedgerData')) || '[]');
+        const row = Array.isArray(rows) && rows.find(item => String(item.transitSourceRecordId || '') === sourceId);
+        if (row && row.transitRequestId) requestIds.add(String(row.transitRequestId));
+        if (row && row.transitPaymentReceipt && row.transitPaymentReceipt.transactionId) return true;
+      } catch (e) {}
+      const snapshot = embeddedTicketReadSnapshot() || {};
+      const transactions = Array.isArray(snapshot.transactions) ? snapshot.transactions : [];
+      return transactions.some(tx => {
+        if (!tx) return false;
+        if (String(tx.sourceRecordId || '') === sourceId) return true;
+        if (requestIds.has(String(tx.externalRequestId || ''))) return true;
+        if (requestIds.has(String(tx.externalTopupForRequestId || ''))) return true;
+        const id = String(tx.id || '');
+        return Array.from(requestIds).some(requestId => id === 'ledger_' + requestId + '_debit' || id === 'ledger_' + requestId + '_topup');
+      });
+    }
+    function householdFindNestedResponseField(value, field, depth = 0) {
+      if (!value || typeof value !== 'object' || depth > 6) return undefined;
+      if (Object.prototype.hasOwnProperty.call(value, field) && value[field] != null) return value[field];
+      for (const key of ['data','result','handoff','handoffs','request','requests','record','records','matches','latest']) {
+        const found = householdFindNestedResponseField(value[key], field, depth + 1);
+        if (found !== undefined) return found;
+      }
+      return undefined;
+    }
+    function householdCollectHandoffCandidates(value, sourceRecordId, out = [], depth = 0) {
+      if (depth > 6 || value == null) return out;
+      if (Array.isArray(value)) { value.forEach(item => householdCollectHandoffCandidates(item, sourceRecordId, out, depth + 1)); return out; }
+      if (typeof value !== 'object') return out;
+      const wrapperStatus = String(value.status || '').toLowerCase();
+      if (String(value.sourceRecordId || '') === String(sourceRecordId) && value.requestId && wrapperStatus !== 'success') out.push(value);
+      ['data','handoff','handoffs','handoffRecord','request','requests','record','records','items','matches','handoffList','result','latest','latestHandoff'].forEach(key => {
+        if (value[key] != null && value[key] !== value) householdCollectHandoffCandidates(value[key], sourceRecordId, out, depth + 1);
+      });
+      return out;
+    }
+    function householdCollectSourceTransactions(value, sourceRecordId, out = [], depth = 0) {
+      if (depth > 6 || value == null) return out;
+      if (Array.isArray(value)) { value.forEach(item => householdCollectSourceTransactions(item, sourceRecordId, out, depth + 1)); return out; }
+      if (typeof value !== 'object') return out;
+      if (String(value.sourceRecordId || '') === String(sourceRecordId) &&
+          (value.transactionId || value.externalRequestId || value.externalTopupForRequestId || value.type === '扣款' || value.type === '儲值')) out.push(value);
+      ['data','transactions','transaction','result','results','matches','records','handoffs','handoff','request','requests'].forEach(key => {
+        if (value[key] != null && value[key] !== value) householdCollectSourceTransactions(value[key], sourceRecordId, out, depth + 1);
+      });
+      return out;
+    }
+    async function householdQueryHandoffBySourceRecord(sourceRecordId) {
+      if (!navigator.onLine) throw new Error('目前離線，無法查詢電子票證雲端交接狀態；已暫停付款方式變更。');
+      const response = await embeddedTicketPostGas({
+        action: 'find_transit_handoff_by_source_record',
+        source: 'household-cloud-ledger',
+        sourceRecordId: String(sourceRecordId),
+        timestamp: new Date().toISOString()
+      }, 12000);
+      if (String(householdFindNestedResponseField(response, 'source') || 'household-cloud-ledger') !== 'household-cloud-ledger') throw new Error('電子票證來源查詢回傳錯誤的 source。');
+      const candidates = householdCollectHandoffCandidates(response, sourceRecordId, []);
+      const sourceTransactions = householdCollectSourceTransactions(response, sourceRecordId, []);
+      const uniqueTransactions = [];
+      const transactionSeen = new Set();
+      sourceTransactions.forEach(item => {
+        const id = String(item.transactionId || item.id || item.externalRequestId || item.externalTopupForRequestId || JSON.stringify(item));
+        if (!transactionSeen.has(id)) { transactionSeen.add(id); uniqueTransactions.push(item); }
+      });
+      const unique = [];
+      const seen = new Set();
+      candidates.forEach(item => {
+        const id = String(item.requestId || '');
+        if (!id || seen.has(id)) return;
+        seen.add(id); unique.push(item);
+      });
+      if (unique.length > 1) return { found: true, ambiguous: true, hasTransaction: uniqueTransactions.length > 0, transactions: uniqueTransactions, candidates: unique, message: '同一家庭支出找到多筆交接，必須人工核對。' };
+      if (unique.length === 1) {
+        const item = unique[0];
+        if (String(item.source || 'household-cloud-ledger') !== 'household-cloud-ledger' || String(item.sourceRecordId || '') !== String(sourceRecordId)) throw new Error('電子票證交接的來源識別碼不一致。');
+        return { found: true, handoff: item, hasTransaction: uniqueTransactions.length > 0, transactions: uniqueTransactions, response };
+      }
+      const found = householdFindNestedResponseField(response, 'found');
+      const outcome = String(householdFindNestedResponseField(response, 'outcome') || householdFindNestedResponseField(response, 'handoffStatus') || '').toLowerCase();
+      if (uniqueTransactions.length) return { found: false, hasTransaction: true, transactions: uniqueTransactions, response };
+      if (found === false || outcome === 'not_found' || householdFindNestedResponseField(response, 'notFound') === true) return { found: false, hasTransaction: false, transactions: [], response };
+      if (found === true) throw new Error('電子票證來源查詢表示有交接，但未回傳可辨識的交接資料。');
+      if (response && response.status === 'success' && (response.data == null || response.data === false)) return { found: false, hasTransaction: false, transactions: [], response };
+      throw new Error(response && response.message || '電子票證來源查詢回傳格式無法辨識，為避免重複扣款已停止。');
+    }
+    function householdGetResultOutcome(response) {
+      const outcome = householdFindNestedResponseField(response, 'outcome');
+      return outcome == null ? '' : String(outcome);
+    }
+    function householdGetResultReceipt(response) {
+      const receipt = householdFindNestedResponseField(response, 'receipt');
+      return receipt && typeof receipt === 'object' ? receipt : null;
+    }
+    function householdReadLocalReceipt(sourceRecordId) {
+      const receipt = householdReadReceiptMap()[String(sourceRecordId || '')];
+      if (!receipt) return null;
+      try {
+        const requestId = String(receipt.requestId || '');
+        const request = { source: 'household-cloud-ledger', requestId, sourceRecordId: String(sourceRecordId) };
+        return embeddedTicketBuildActualReceiptData(receipt, request);
+      } catch (e) { return null; }
+    }
+    function householdSaveReceiptForRecord(sourceRecordId, request, receipt) {
+      const validated = embeddedTicketBuildActualReceiptData(receipt, request);
+      const receipts = householdReadReceiptMap();
+      receipts[String(sourceRecordId)] = validated;
+      localStorage.setItem(HOUSEHOLD_TRANSIT_RECEIPT_MAP_KEY, JSON.stringify(receipts));
+      const meta = householdReadPaymentMeta();
+      meta[String(sourceRecordId)] = { ...(meta[String(sourceRecordId)] || {}), method: 'transit', status: 'completed', requestId: String(request.requestId), receipt: validated, updatedAt: new Date().toISOString() };
+      householdWritePaymentMeta(meta);
+      const key = getStoreKeyForLedger('home', 'myLedgerData');
+      const rows = JSON.parse(localStorage.getItem(key) || '[]');
+      const row = rows.find(item => String(item.transitSourceRecordId || '') === String(sourceRecordId) || String(item.transitRequestId || '') === String(request.requestId));
+      if (row) {
+        row.transitSourceRecordId = String(sourceRecordId);
+        row.transitRequestId = String(request.requestId);
+        row.transitPaymentStatus = 'completed-api';
+        row.transitTransactionId = validated.transactionId;
+        row.transitPaymentReceipt = validated;
+        localStorage.setItem(key, JSON.stringify(rows));
+        if (currentLedger === 'home') { localLedgerData = rows; filterLocalData(); }
+      }
+      return validated;
+    }
+    function householdStorePaymentMeta(sourceRecordId, patch) {
+      const meta = householdReadPaymentMeta();
+      meta[String(sourceRecordId)] = { ...(meta[String(sourceRecordId)] || {}), ...(patch || {}), updatedAt: new Date().toISOString() };
+      householdWritePaymentMeta(meta);
+    }
+    function householdSetEditPaymentStatus(state, message) {
+      if (!householdEditPaymentContext) return;
+      householdEditPaymentContext.status = state;
+      householdEditPaymentContext.statusMessage = String(message || '');
+      householdUpdateEditPaymentUi();
+    }
+    function householdBuildRequestFromHandoff(handoff, sourceRecordId, oldRecord) {
+      const queue = householdFindRequestBySourceRecordId(sourceRecordId);
+      const requestId = String(handoff.requestId || '');
+      const local = queue.find(item => String(item.requestId || '') === requestId) || {};
+      const request = {
+        ...local, ...handoff,
+        requestId,
+        source: 'household-cloud-ledger', sourceApp: '家用雲帳本', sourceLedger: 'home',
+        sourceRecordId: String(sourceRecordId),
+        amount: Number(handoff.amount != null ? handoff.amount : local.amount != null ? local.amount : getRecordSourceAmount(oldRecord)),
+        memo: String(handoff.memo != null ? handoff.memo : local.memo || getRecordBaseDetail(oldRecord)),
+        date: String(handoff.date || local.date || householdGetRecordDateISO(oldRecord, oldRecord.detail) || ''),
+        timeZone: String(handoff.timeZone || local.timeZone || 'tw'),
+        status: String(handoff.status || local.status || 'pending-select')
+      };
+      return request;
+    }
+    function householdGetRecordDateISO(record, detail) {
+      const text = String(detail == null ? record && record.detail || '' : detail).trim();
+      const match = text.match(/^(\d{2,3})\/(\d{1,2})\/(\d{1,2})(?:\s|$)/);
+      if (match) {
+        const year = Number(match[1]) + 1911, month = Number(match[2]), day = Number(match[3]);
+        if (year > 1911 && month >= 1 && month <= 12 && day >= 1 && day <= 31) return `${year}-${String(month).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
+      }
+      const monthMatch = String(record && record.month || '').match(/(\d{2,3})年\s*(\d{1,2})月/);
+      if (monthMatch) return `${Number(monthMatch[1]) + 1911}-${String(Number(monthMatch[2])).padStart(2,'0')}-01`;
+      return '';
+    }
+    function householdGetRecordMemo(detail) {
+      let memo = String(detail || '').trim();
+      memo = memo.replace(/^\d{2,3}\/\d{1,2}\/\d{1,2}\s*/, '');
+      memo = memo.replace(/\s+-?[\d,]+(?:\.\d+)?元\s*$/, '').trim();
+      return memo;
+    }
+    function householdIsTicketExpense(d) {
+      return String(d && d.newCategory || '').trim() !== '收入' && String(d && d.newCategory || '').trim() !== '';
+    }
+    function householdSameMoney(a, b) {
+      const left = Number(String(a == null ? '' : a).replace(/,/g, '').replace(/元$/, '').trim());
+      const right = Number(String(b == null ? '' : b).replace(/,/g, '').replace(/元$/, '').trim());
+      return Number.isFinite(left) && Number.isFinite(right) && Math.abs(left - right) < 0.000001;
+    }
+    function householdUpdateEditPaymentUi() {
+      const root = document.getElementById('householdEditPaymentOptions');
+      if (!root) return;
+      const visible = currentLedger === 'home' && !diffLocalEditTarget;
+      root.style.display = visible ? 'flex' : 'none';
+      if (!visible) return;
+      const context = householdEditPaymentContext;
+      const choice = context && context.selectedChoice || 'keep';
+      ['keep','transit','linepay'].forEach(value => {
+        const input = document.querySelector(`input[name="householdEditPaymentChoice"][value="${value}"]`);
+        if (input) input.checked = value === choice;
+      });
+      const status = document.getElementById('householdEditPaymentStatus');
+      const transit = document.getElementById('editPaymentTransit');
+      const linepay = document.getElementById('editPaymentLinePay');
+      const retry = document.getElementById('householdEditPaymentRetry');
+      const category = String(document.getElementById('editCategoryInput')?.value || '');
+      const lock = !context || ['loading','processing','unknown','needs-review','completed'].includes(String(context.status || 'loading'));
+      const expense = householdIsTicketExpense({ newCategory: category });
+      if (transit) transit.disabled = lock || !expense;
+      if (linepay) linepay.disabled = lock || !expense || context && context.status === 'completed';
+      const keepLabel = document.getElementById('editPaymentKeepLabel');
+      if (keepLabel) keepLabel.textContent = context && context.originalMethod === 'transit' ? '維持原本選卡扣款狀態' : context && context.originalMethod === 'linepay' ? '維持原本 Line Pay 狀態' : '不變更付款方式';
+      const transitLabel = document.getElementById('editPaymentTransitLabel');
+      if (transitLabel) transitLabel.textContent = context && context.status === 'pending' ? '沿用原交接選卡／更換卡片' : '選卡扣款';
+      if (status) {
+        status.textContent = context && context.statusMessage || (context && context.status === 'loading' ? '正在查詢此筆支出的電子票證交接狀態…' : '尚未查詢付款狀態。');
+        status.dataset.state = ['completed','none','pending'].includes(String(context && context.status || '')) ? 'success' : ['unknown','needs-review','processing','loading'].includes(String(context && context.status || '')) ? 'warning' : '';
+      }
+      if (retry) retry.style.display = context && ['unknown','needs-review','processing'].includes(String(context.status || '')) ? 'block' : 'none';
+    }
+    function onHouseholdEditPaymentChoiceChanged(value) {
+      const context = householdEditPaymentContext;
+      if (!context) return;
+      if (['loading','processing','unknown','needs-review','completed'].includes(String(context.status || ''))) {
+        context.selectedChoice = 'keep';
+        householdUpdateEditPaymentUi();
+        return;
+      }
+      const category = String(document.getElementById('editCategoryInput')?.value || '');
+      if (value !== 'keep' && !householdIsTicketExpense({ newCategory: category })) {
+        context.selectedChoice = 'keep';
+        householdUpdateEditPaymentUi();
+        alert('收入或沒有分類的明細不能選擇電子票證扣款／Line Pay。');
+        return;
+      }
+      context.selectedChoice = ['transit','linepay'].includes(value) ? value : 'keep';
+      householdUpdateEditPaymentUi();
+    }
+    function updateHouseholdEditPaymentCategory() {
+      const context = householdEditPaymentContext;
+      const category = String(document.getElementById('editCategoryInput')?.value || '');
+      if (context && !householdIsTicketExpense({ newCategory: category })) context.selectedChoice = 'keep';
+      householdUpdateEditPaymentUi();
+    }
+    async function householdLoadEditPaymentStatus(context, token) {
+      if (!context || !context.sourceRecordId) return;
+      try {
+        const localReceipt = householdReadLocalReceipt(context.sourceRecordId) || context.record && context.record.transitPaymentReceipt || null;
+        const meta = householdReadPaymentMeta()[context.sourceRecordId] || {};
+        if (localReceipt) { context.localReceipt = localReceipt; context.originalMethod = 'transit'; }
+        if (!navigator.onLine) {
+          if (localReceipt) {
+            context.status = 'completed'; context.receipt = localReceipt; context.originalMethod = 'transit';
+            context.statusMessage = `此筆已有完成的電子票證扣款紀錄。原扣款卡片：${localReceipt.cardName || localReceipt.cardId || '原卡'}；交易：${localReceipt.transactionId}。離線時鎖定付款方式。`;
+          } else {
+            context.status = 'unknown'; context.statusMessage = '目前離線，無法查詢電子票證雲端交接狀態。付款方式已鎖定；恢復連線後可重新查詢。';
+          }
+          context.originalMethod = localReceipt ? 'transit' : meta.method || 'none';
+          householdUpdateEditPaymentUi();
+          return;
+        }
+        const lookup = await householdQueryHandoffBySourceRecord(context.sourceRecordId);
+        if (token !== householdEditPaymentQueryToken || householdEditPaymentContext !== context) return;
+        if (lookup.ambiguous) {
+          context.status = 'needs-review'; context.originalMethod = 'transit'; context.statusMessage = lookup.message || '同一支出找到多筆交接，請人工核對。';
+          householdUpdateEditPaymentUi(); return;
+        }
+        let handoff = lookup.found ? lookup.handoff : null;
+        if (handoff) {
+          const request = householdBuildRequestFromHandoff(handoff, context.sourceRecordId, context.record);
+          if (!request.requestId || !Number.isFinite(request.amount) || request.amount <= 0) throw new Error('電子票證交接資料缺少有效 requestId 或扣款金額。');
+          context.request = request;
+          context.remoteStatus = String(handoff.status || '').toLowerCase();
+          const result = await embeddedTicketPostGas({
+            action: 'transit_get_ledger_deduction_result', source: 'household-cloud-ledger',
+            requestId: String(request.requestId), timestamp: new Date().toISOString(), memo: String(request.memo || '')
+          }, 10000);
+          if (token !== householdEditPaymentQueryToken || householdEditPaymentContext !== context) return;
+          const outcome = householdGetResultOutcome(result);
+          const receipt = householdGetResultReceipt(result) || handoff.receipt || handoff.ledgerDeductionReceipt || null;
+          const hasTransaction = !!(lookup.hasTransaction || householdHasLocalTransactionForSourceRecord(context.sourceRecordId));
+          if (outcome === 'completed' || context.remoteStatus === 'completed') {
+            if (!receipt) {
+              context.status = 'needs-review'; context.originalMethod = 'transit';
+              context.statusMessage = '電子票證交接顯示已完成，但未取得完整正式收據。已鎖定付款方式，請人工核對。';
+            } else {
+              const validated = householdSaveReceiptForRecord(context.sourceRecordId, request, receipt);
+              context.request = request; context.receipt = validated; context.status = 'completed'; context.originalMethod = 'transit';
+              context.statusMessage = `${HOUSEHOLD_COMPLETED_PAYMENT_LOCK_MESSAGE}\n原扣款卡片：${validated.cardName || validated.cardId}；交易：${validated.transactionId}；實扣 NT$${validated.actualDeductedAmount.toLocaleString()}。`;
+            }
+          } else if (hasTransaction) {
+            context.request = request; context.status = 'needs-review'; context.originalMethod = 'transit';
+            context.statusMessage = '已找到與此家庭支出 sourceRecordId 關聯的扣款／儲值交易，但未取得可驗證的完成收據。已鎖定付款方式，請人工核對。';
+          } else if (context.remoteStatus === 'pending' && outcome === 'not_found') {
+            const localPending = householdFindRequestBySourceRecordId(context.sourceRecordId).find(item => String(item.requestId) === String(request.requestId));
+            request.status = localPending && localPending.status || 'pending-select';
+            if (!localPending) enqueueEmbeddedTicketRequest(request);
+            context.request = request; context.status = 'pending'; context.originalMethod = 'transit';
+            context.statusMessage = `找到尚未正式扣款的原交接（${request.requestId}）。維持原卡或更換卡片均沿用此 requestId；改選 Line Pay 前必須先安全刪除原交接。`;
+          } else if (['cancelled','canceled','not_found'].includes(context.remoteStatus) && outcome === 'not_found') {
+            context.request = null; context.status = 'none'; context.originalMethod = meta.method === 'linepay' ? 'linepay' : 'none';
+            context.statusMessage = '原交接已取消且正式交易查詢確認 not_found；可重新選卡或選擇 Line Pay。';
+          } else {
+            context.request = request; context.status = 'needs-review'; context.originalMethod = 'transit';
+            context.statusMessage = `原交接狀態或正式結果無法安全確認（handoff=${context.remoteStatus || '未知'}、result=${outcome || '未知'}）。付款方式已鎖定，請人工核對。`;
+          }
+        } else if (localReceipt) {
+          context.status = 'completed'; context.originalMethod = 'transit'; context.receipt = localReceipt;
+          context.statusMessage = `${HOUSEHOLD_COMPLETED_PAYMENT_LOCK_MESSAGE}\n原扣款卡片：${localReceipt.cardName || localReceipt.cardId}；交易：${localReceipt.transactionId}。`;
+        } else if (lookup.hasTransaction || householdHasLocalTransactionForSourceRecord(context.sourceRecordId)) {
+          context.status = 'needs-review'; context.originalMethod = 'transit';
+          context.statusMessage = '已找到與此家庭支出 sourceRecordId 關聯的扣款／儲值交易，但沒有可完整核對的正式交接收據。已鎖定付款方式，請先人工核對，不得建立新交接。';
+        } else if (householdHasDeleteOutboxForSourceRecord(context.sourceRecordId)) {
+          context.status = 'needs-review'; context.originalMethod = 'transit';
+          context.statusMessage = '此筆原交接仍有背景雲端清理工作尚未確認完成，暫時鎖定付款方式；請稍後重新查詢。';
+        } else {
+          const localQueue = householdFindRequestBySourceRecordId(context.sourceRecordId);
+          const active = localQueue.filter(item => !['cancelled','superseded-balance-changed'].includes(String(item.status || '')));
+          if (active.length > 1) {
+            context.status = 'needs-review'; context.originalMethod = 'transit'; context.statusMessage = '本機找到多筆相同來源支出的電子票證交接，必須人工核對。';
+          } else if (active.length === 1) {
+            const request = { ...active[0] };
+            if (['api-claimed','result-check-pending','needs-review','completed-api-save-pending','processing','unknown'].includes(String(request.status || ''))) {
+              context.request = request; context.status = 'needs-review'; context.originalMethod = 'transit';
+              context.statusMessage = `本機仍有 ${request.status} 交接，但雲端來源查詢未找到對應資料；為避免重複扣款，已鎖定付款方式。`;
+            } else {
+              context.request = request; context.status = 'pending'; context.originalMethod = 'transit';
+              context.statusMessage = `本機仍有待處理交接 ${request.requestId}。選卡時沿用原 requestId，不建立第二筆交接。`;
+            }
+          } else {
+            context.status = 'none'; context.originalMethod = meta.method === 'linepay' ? 'linepay' : 'none';
+            context.statusMessage = context.originalMethod === 'linepay' ? '目前沒有有效電子票證交接；本機紀錄顯示先前已選擇 Line Pay。一般編輯不會再次開啟 Line Pay。' : '查詢完成：此筆原始家庭支出沒有有效電子票證交接或正式扣款收據。';
+          }
+        }
+        householdUpdateEditPaymentUi();
+      } catch (error) {
+        if (token !== householdEditPaymentQueryToken || householdEditPaymentContext !== context) return;
+        const localReceipt = householdReadLocalReceipt(context.sourceRecordId) || context.record && context.record.transitPaymentReceipt || null;
+        if (localReceipt) {
+          context.status = 'completed'; context.originalMethod = 'transit'; context.receipt = localReceipt;
+          context.statusMessage = `${HOUSEHOLD_COMPLETED_PAYMENT_LOCK_MESSAGE}\n原扣款卡片：${localReceipt.cardName || localReceipt.cardId}；交易：${localReceipt.transactionId}。雲端查詢失敗，仍維持鎖定。`;
+        } else {
+          context.status = 'unknown'; context.originalMethod = 'transit';
+          context.statusMessage = `無法確認此筆支出的電子票證雲端狀態，已鎖定選卡及 Line Pay，沒有建立新交接。原因：${error.message || error}`;
+        }
+        householdUpdateEditPaymentUi();
+      }
+    }
+    function retryHouseholdEditPaymentStatus() {
+      const context = householdEditPaymentContext;
+      if (!context || currentLedger !== 'home') return;
+      if (!context.sourceRecordId && context.record && String(context.record.category || '') !== '收入') {
+        try { context.sourceRecordId = householdEnsureSourceRecordId(context.record); }
+        catch (error) {
+          context.status = 'unknown'; context.statusMessage = '仍無法唯一定位原始家庭支出：' + (error.message || error);
+          householdUpdateEditPaymentUi(); return;
+        }
+      }
+      context.status = 'loading'; context.statusMessage = '重新查詢電子票證雲端交接及正式交易結果…';
+      const token = ++householdEditPaymentQueryToken;
+      householdUpdateEditPaymentUi();
+      householdLoadEditPaymentStatus(context, token);
+    }
+    async function householdCancelPendingForEdit(context, request, reason) {
+      if (!navigator.onLine) throw new Error('目前離線，無法確認電子票證 GAS 已刪除原交接；本次不切換付款方式，也不建立新 requestId。');
+      if (!request || !request.requestId) throw new Error('缺少原交接 requestId，不能安全取消。');
+      const lookup = await householdQueryHandoffBySourceRecord(context.sourceRecordId);
+      if (lookup.ambiguous || lookup.hasTransaction) throw new Error('來源查詢發現多筆交接或關聯扣款／儲值交易，不能取消或切換付款方式。');
+      if (!lookup.found || String(lookup.handoff.requestId) !== String(request.requestId) || String(lookup.handoff.status || '').toLowerCase() !== 'pending') {
+        throw new Error('電子票證雲端不再確認此交接為 pending；不能取消或切換付款方式，請重新查詢並人工核對。');
+      }
+      const result = await embeddedTicketPostGas({
+        action: 'transit_get_ledger_deduction_result', source: 'household-cloud-ledger',
+        requestId: String(request.requestId), timestamp: new Date().toISOString(), memo: String(request.memo || '')
+      }, 10000);
+      if (householdGetResultOutcome(result) !== 'not_found' || String(householdFindNestedResponseField(result, 'requestStatus') || '').toLowerCase() !== 'pending') {
+        throw new Error('電子票證正式結果不是明確的 pending + not_found；不能刪除原交接或切換付款方式。');
+      }
+      const localSnapshot = embeddedTicketReadSnapshot() || {};
+      if (embeddedTicketQueueHasTransaction(localSnapshot, request.requestId) || householdHasLocalTransactionForSourceRecord(context.sourceRecordId)) {
+        throw new Error('已找到與此家庭支出關聯的扣款／儲值交易，禁止取消。');
+      }
+      const queuedItem = householdFindRequestBySourceRecordId(context.sourceRecordId).find(item => String(item.requestId) === String(request.requestId)) || request;
+      embeddedTicketQueueRemoteHandoffDelete(queuedItem, reason || '編輯既有明細：切換付款方式／更新原交接', 'cancel');
+      embeddedTicketRemoveQueueRequest(request.requestId);
+      try { localStorage.setItem(embeddedTicketHistoryKey(), JSON.stringify(embeddedTicketReadHistory().filter(item => String(item.requestId) !== String(request.requestId)))); } catch (e) {}
+      embeddedTicketClearSourceRecordStatus(queuedItem);
+      householdStorePaymentMeta(context.sourceRecordId, { method: 'none', status: 'cancel-pending-delete', requestId: '', lastCancelledRequestId: String(request.requestId) });
+      await embeddedTicketFlushDeleteOutbox();
+      const stillQueued = embeddedTicketReadDeleteOutbox().some(item => String(item.requestId) === String(request.requestId));
+      const review = embeddedTicketReadQueue().find(item => String(item.requestId) === String(request.requestId) && String(item.status || '') === 'needs-review');
+      if (stillQueued || review) throw new Error(review && review.needsReviewReason || '原交接雲端刪除尚未獲得成功確認；已保留背景清理，不能切換付款方式。');
+      const verify = await householdQueryHandoffBySourceRecord(context.sourceRecordId);
+      if (verify.ambiguous || verify.hasTransaction) throw new Error('雲端刪除後仍發現關聯交接或交易；不能切換付款方式。');
+      if (verify.found && (String(verify.handoff.requestId || '') !== String(request.requestId) || !['cancelled','canceled','not_found'].includes(String(verify.handoff.status || '').toLowerCase()))) {
+        throw new Error('雲端刪除後重新查詢仍發現有效交接；不能切換付款方式。');
+      }
+      const finalResult = await embeddedTicketPostGas({
+        action: 'transit_get_ledger_deduction_result', source: 'household-cloud-ledger',
+        requestId: String(request.requestId), timestamp: new Date().toISOString(), memo: String(request.memo || '')
+      }, 10000);
+      if (householdGetResultOutcome(finalResult) !== 'not_found') throw new Error('刪除後的正式交易查詢未明確回傳 not_found；不能切換付款方式。');
+      context.request = null; context.status = 'none'; context.originalMethod = 'none'; context.statusMessage = '原 pending 交接已由電子票證 GAS 明確刪除，且正式交易結果確認 not_found；可繼續設定新的付款方式。';
+      householdUpdateEditPaymentUi();
+      return true;
+    }
+    async function householdPrepareEditPaymentPlan(d, oldRecord, sourceRecordId, choice) {
+      const context = householdEditPaymentContext;
+      if (currentLedger !== 'home' || !context) return { action: 'none' };
+      if (!sourceRecordId) {
+        if (choice !== 'keep') throw new Error('找不到此筆家庭支出的原始識別碼，付款方式變更已停止；一般明細修改仍可保存。');
+        return { action: 'none' };
+      }
+      if (context.status === 'loading') throw new Error('電子票證交接狀態仍在查詢；請等查詢完成後再儲存付款方式。');
+      const isExpense = householdIsTicketExpense(d);
+      const newAmount = Number(String(d.newAmount == null ? '' : d.newAmount).replace(/,/g, '').replace(/元$/, '').trim());
+      const newDate = householdGetRecordDateISO({ month: d.month }, d.newDetail);
+      const receipt = context.receipt || context.localReceipt || householdReadLocalReceipt(sourceRecordId);
+      const oldRequest = context.request || null;
+      const amountChanged = oldRequest ? !householdSameMoney(newAmount, oldRequest.amount) : false;
+      const dateChanged = oldRequest && newDate ? String(newDate) !== String(oldRequest.date || '') : false;
+      const effectiveChanged = !!(amountChanged || dateChanged);
+      const categoryChanged = String(d.oldCategory || '') !== String(d.newCategory || '');
+      const changesToIncome = categoryChanged && !isExpense;
+
+      if (context.status === 'completed') {
+        if (!receipt) throw new Error('此筆已有 completed 狀態，但沒有可驗證的正式 receipt；為避免破壞已完成交易，停止儲存。');
+        if (!householdSameMoney(newAmount, receipt.actualDeductedAmount)) throw new Error('此筆明細已有完成的電子票證扣款紀錄，金額不可修改成與實際收據不同的數字。');
+        if (changesToIncome) throw new Error(HOUSEHOLD_COMPLETED_PAYMENT_LOCK_MESSAGE + ' 已完成扣款的支出不能直接改列為收入。');
+        if (choice !== 'keep') throw new Error(HOUSEHOLD_COMPLETED_PAYMENT_LOCK_MESSAGE);
+        return { action: 'none', sourceRecordId, receipt };
+      }
+      if (['processing','unknown','needs-review'].includes(String(context.status || ''))) {
+        if (choice !== 'keep') throw new Error('原交接正在處理或結果不明，付款方式已鎖定；不能切換選卡或 Line Pay。');
+        if (effectiveChanged || changesToIncome) throw new Error('原交接正在處理或結果不明，不能修改扣款金額、日期或將該支出改成收入。請先查明原交易結果。');
+        return { action: 'none', sourceRecordId };
+      }
+      if (context.status === 'pending' && oldRequest) {
+        if (changesToIncome) {
+          await householdCancelPendingForEdit(context, oldRequest, '原支出分類改為收入，安全取消 pending 電子票證交接');
+          return { action: 'none', sourceRecordId };
+        }
+        if (choice === 'linepay') {
+          await householdCancelPendingForEdit(context, oldRequest, 'pending 交接切換至 Line Pay');
+          return { action: 'linepay', sourceRecordId };
+        }
+        if (effectiveChanged) {
+          if (isExpense && choice !== 'linepay') {
+            if (!Number.isFinite(newAmount) || newAmount <= 0 || d.amountMode === 'text') throw new Error('修改後的支出不能建立電子票證扣款：請確認數字金額大於 0。原交接尚未取消。');
+            if (!newDate) throw new Error('無法從原始家庭支出辨識有效日期，不能建立新的扣款交接。原交接尚未取消。');
+          }
+          await householdCancelPendingForEdit(context, oldRequest, 'pending 交接因金額／日期變更而安全取消');
+          if (!isExpense) return { action: 'none', sourceRecordId };
+          if (choice === 'linepay') return { action: 'linepay', sourceRecordId };
+          if (choice === 'transit' || choice === 'keep') return { action: 'create-new', sourceRecordId, amount: newAmount, date: newDate, memo: householdGetRecordMemo(d.newDetail) };
+          return { action: 'none', sourceRecordId };
+        }
+        if (choice === 'transit') return { action: 'open-existing', sourceRecordId, request: oldRequest };
+        return { action: 'none', sourceRecordId };
+      }
+      if (context.status === 'none') {
+        if (changesToIncome && choice !== 'keep') throw new Error('收入或非支出明細不能啟動電子票證扣款或 Line Pay。');
+        if (choice === 'transit') {
+          if (!isExpense || !Number.isFinite(newAmount) || newAmount <= 0 || d.amountMode === 'text') throw new Error('電子票證扣款只適用於數字金額大於 0 的支出。');
+          if (!newDate) throw new Error('無法從原始家庭支出辨識有效日期，不能建立扣款交接。');
+          const check = await householdQueryHandoffBySourceRecord(sourceRecordId);
+          if (check.ambiguous) throw new Error(check.message || '同一支出有多筆交接，請人工核對。');
+          if (check.hasTransaction || householdHasLocalTransactionForSourceRecord(sourceRecordId)) throw new Error('已找到與此家庭支出 sourceRecordId 關聯的扣款／儲值交易，但沒有可完整核對的收據；請人工核對，不得建立新交接。');
+          if (check.found) {
+            const remoteRequest = householdBuildRequestFromHandoff(check.handoff, sourceRecordId, oldRecord);
+            const status = String(check.handoff.status || '').toLowerCase();
+            const result = await embeddedTicketPostGas({ action: 'transit_get_ledger_deduction_result', source: 'household-cloud-ledger', requestId: remoteRequest.requestId, timestamp: new Date().toISOString() }, 10000);
+            const outcome = householdGetResultOutcome(result);
+            const requestStatus = String(householdFindNestedResponseField(result, 'requestStatus') || '').toLowerCase();
+            if (status === 'pending' && outcome === 'not_found' && requestStatus === 'pending') {
+              enqueueEmbeddedTicketRequest(remoteRequest);
+              context.request = remoteRequest; context.status = 'pending'; context.originalMethod = 'transit';
+              return { action: 'open-existing', sourceRecordId, request: remoteRequest };
+            }
+            if ((['cancelled','canceled','not_found'].includes(status)) && outcome === 'not_found') {
+              return { action: 'create-new', sourceRecordId, amount: newAmount, date: newDate, memo: householdGetRecordMemo(d.newDetail) };
+            }
+            if (outcome === 'completed') throw new Error('查詢到正式完成交易，卻未取得可辨識的 receipt；已鎖定付款方式，請重新開啟明細核對。');
+            throw new Error(`同一支出已存在 ${status || '未知'} 交接（result=${outcome || '未知'}），不能建立新 requestId。`);
+          }
+          if (householdHasDeleteOutboxForSourceRecord(sourceRecordId)) throw new Error('此筆支出仍有背景交接清理工作，尚未確認雲端刪除前不能建立新交接。');
+          return { action: 'create-new', sourceRecordId, amount: newAmount, date: newDate, memo: householdGetRecordMemo(d.newDetail) };
+        }
+        if (choice === 'linepay') {
+          if (!isExpense) throw new Error('收入或非支出明細不能啟動 Line Pay。');
+          if (householdHasDeleteOutboxForSourceRecord(sourceRecordId)) throw new Error('原選卡交接仍有背景清理工作尚未確認完成，不能切換至 Line Pay。');
+          // 編輯視窗開啟後，其他裝置可能建立了交接；Line Pay 導向前必須重新查詢。
+          const latestLookup = await householdQueryHandoffBySourceRecord(sourceRecordId);
+          if (latestLookup.ambiguous || latestLookup.hasTransaction || householdHasLocalTransactionForSourceRecord(sourceRecordId)) {
+            throw new Error('原始家庭支出已有關聯交接或扣款／儲值交易，無法安全切換 Line Pay；請先核對電子票證狀態。');
+          }
+          if (latestLookup.found) {
+            const latestRequest = householdBuildRequestFromHandoff(latestLookup.handoff, sourceRecordId, oldRecord);
+            const latestStatus = String(latestLookup.handoff.status || '').toLowerCase();
+            const latestResult = await embeddedTicketPostGas({
+              action: 'transit_get_ledger_deduction_result', source: 'household-cloud-ledger',
+              requestId: String(latestRequest.requestId), timestamp: new Date().toISOString(), memo: String(latestRequest.memo || '')
+            }, 10000);
+            const latestOutcome = householdGetResultOutcome(latestResult);
+            const latestRequestStatus = String(householdFindNestedResponseField(latestResult, 'requestStatus') || '').toLowerCase();
+            if (latestStatus === 'pending' && latestOutcome === 'not_found' && latestRequestStatus === 'pending') {
+              await householdCancelPendingForEdit(context, latestRequest, '編輯儲存前發現遠端新增的 pending 交接，先安全取消再切換 Line Pay');
+            } else if (!(['cancelled','canceled','not_found'].includes(latestStatus) && latestOutcome === 'not_found')) {
+              throw new Error(`原始家庭支出目前存在 ${latestStatus || '未知'} 電子票證交接（result=${latestOutcome || '未知'}），不能啟動 Line Pay。`);
+            }
+          }
+          if (householdHasDeleteOutboxForSourceRecord(sourceRecordId)) throw new Error('原選卡交接仍有背景清理工作尚未確認完成，不能切換至 Line Pay。');
+          const meta = householdReadPaymentMeta()[sourceRecordId] || {};
+          if (meta.method === 'linepay') return { action: 'none', sourceRecordId };
+          return { action: 'linepay', sourceRecordId };
+        }
+        return { action: 'none', sourceRecordId };
+      }
+      throw new Error('付款狀態尚未能安全判斷；沒有建立新交接或執行付款。');
+    }
+    async function householdExecuteEditPaymentPlan(plan) {
+      if (!plan || plan.action === 'none') return;
+      if (plan.action === 'linepay') {
+        householdStorePaymentMeta(plan.sourceRecordId, { method: 'linepay', status: 'linepay-selected', linePayLaunchedAt: new Date().toISOString(), requestId: '' });
+        window.location.href = 'https://line.me/R/pay/';
+        return;
+      }
+      let request = plan.request || null;
+      if (plan.action === 'create-new') {
+        request = createEmbeddedTicketRequest({
+          sourceRecordId: plan.sourceRecordId, sourceLedger: 'home', amount: plan.amount,
+          memo: plan.memo, date: plan.date,
+          timeZone: localStorage.getItem('useTaiwanTime') !== 'false' ? 'tw' : 'local',
+          openLinePayAfterTicket: false
+        });
+        enqueueEmbeddedTicketRequest(request);
+      }
+      if (!request || !request.requestId || String(request.sourceRecordId) !== String(plan.sourceRecordId)) throw new Error('編輯後交接資料缺少原始支出識別碼，沒有開啟扣款。');
+      const key = getStoreKeyForLedger('home', 'myLedgerData');
+      const rows = JSON.parse(localStorage.getItem(key) || '[]');
+      const row = rows.find(item => String(item.transitSourceRecordId || '') === String(plan.sourceRecordId));
+      if (row) {
+        row.transitSourceRecordId = String(plan.sourceRecordId);
+        row.transitRequestId = String(request.requestId);
+        row.transitPaymentStatus = 'pending-select';
+        localStorage.setItem(key, JSON.stringify(rows));
+        if (currentLedger === 'home') localLedgerData = rows;
+      }
+      householdStorePaymentMeta(plan.sourceRecordId, { method: 'transit', status: 'pending-select', requestId: String(request.requestId) });
+      embeddedTicketMarkSourceRecordStatus(request, 'pending-select', '');
+      await openEmbeddedTicketPayment(request, false);
+    }
+
     function openEditModal(itemStr) {
+      const transitOption = document.getElementById('transitHandoffOption');
+      const linePayOption = document.querySelector('.linepay-extra-option');
+      if (transitOption) transitOption.style.display = 'none';
+      if (linePayOption) linePayOption.style.display = 'none';
+      const transitCheckbox = document.getElementById('handoffToTransitAfterAdd');
+      const linePayCheckbox = document.getElementById('openLinePayAfterAdd');
+      if (transitCheckbox) transitCheckbox.checked = false;
+      if (linePayCheckbox) linePayCheckbox.checked = false;
       const i = JSON.parse(decodeURIComponent(itemStr));
       document.getElementById('editMonth').value = i.month || '';
       document.getElementById('editOldCategory').value = i.category || '';
@@ -3794,6 +4472,31 @@ ${deleteErr.message || deleteErr}`); return false; }
       const editCard = editModal.querySelector('.modal-card');
       if (editCard) editCard.style.removeProperty('transform');
       editModal.style.display = 'flex';
+      householdEditPaymentContext = null;
+      householdEditPaymentSaveLocked = false;
+      const options = document.getElementById('householdEditPaymentOptions');
+      if (options) options.style.display = currentLedger === 'home' ? 'flex' : 'none';
+      const keep = document.getElementById('editPaymentKeep');
+      if (keep) keep.checked = true;
+      let sourceRecordId = '';
+      let sourceRecordIdError = '';
+      if (currentLedger === 'home' && String(i.category || '') !== '收入') {
+        try { sourceRecordId = householdEnsureSourceRecordId(i); }
+        catch (error) { sourceRecordIdError = error && error.message || String(error); }
+      }
+      if (sourceRecordId) {
+        const context = { record: { ...i, transitSourceRecordId: sourceRecordId }, sourceRecordId, status: 'loading', originalMethod: 'none', selectedChoice: 'keep', request: null, receipt: null };
+        householdEditPaymentContext = context;
+        const token = ++householdEditPaymentQueryToken;
+        householdUpdateEditPaymentUi();
+        householdLoadEditPaymentStatus(context, token);
+      } else if (currentLedger === 'home' && String(i.category || '') !== '收入') {
+        householdEditPaymentContext = { record: { ...i }, sourceRecordId: '', status: 'unknown', originalMethod: 'none', selectedChoice: 'keep', statusMessage: '無法唯一辨識這筆原始家庭支出：' + sourceRecordIdError + '。付款方式已鎖定；一般明細修改仍可保存。' };
+        householdUpdateEditPaymentUi();
+      } else {
+        householdEditPaymentContext = { record: { ...i }, sourceRecordId: '', status: 'none', originalMethod: 'none', selectedChoice: 'keep', statusMessage: currentLedger === 'home' ? '收入不適用電子票證扣款或 Line Pay。' : '工作室帳本不使用家用帳本付款交接功能。' };
+        householdUpdateEditPaymentUi();
+      }
     }
     function closeEditModal() {
       if (calculatorActiveInput) { requestCalculatorLeave(() => closeEditModal()); return; }
@@ -3810,6 +4513,14 @@ ${deleteErr.message || deleteErr}`); return false; }
         if (deleteBtn) deleteBtn.style.display = '';
       }
       editModal.style.display = 'none';
+      householdEditPaymentContext = null;
+      householdEditPaymentSaveLocked = false;
+      const keep = document.getElementById('editPaymentKeep');
+      if (keep) keep.checked = true;
+      // 回到新增表單後，依目前分類重新判斷是否顯示新增專用選項。
+      updateTransitHandoffVisibility();
+      const linePayOption = document.querySelector('.linepay-extra-option');
+      if (linePayOption) linePayOption.style.display = 'flex';
     }
     async function saveEditRecord() {
       if (calculatorActiveInput) { requestCalculatorLeave(() => { saveEditRecord(); }); return; }
@@ -3888,6 +4599,13 @@ ${deleteErr.message || deleteErr}`); return false; }
         }
         const latestIndex = latestMatches[0].index;
         const latestOldRecord = { ...latestMatches[0].record };
+        let paymentPlan = { action: 'none' };
+        if (currentLedger === 'home' && householdEditPaymentContext && householdEditPaymentContext.sourceRecordId) {
+          const sourceRecordId = String(householdEditPaymentContext.sourceRecordId);
+          latestOldRecord.transitSourceRecordId = sourceRecordId;
+          const selectedChoice = document.querySelector('input[name="householdEditPaymentChoice"]:checked')?.value || 'keep';
+          paymentPlan = await householdPrepareEditPaymentPlan(d, latestOldRecord, sourceRecordId, selectedChoice);
+        }
 
         await putPendingMutation({
           id: mutationId, ledger: currentLedger, action: 'edit', payload: d,
@@ -3903,9 +4621,13 @@ ${deleteErr.message || deleteErr}`); return false; }
           detail: d.newDetail,
           amount: newAmountValue.amount,
           ...(newAmountValue.amountText ? { amountText: newAmountValue.amountText } : {}),
+          ...(currentLedger === 'home' && householdEditPaymentContext && householdEditPaymentContext.sourceRecordId ? { transitSourceRecordId: String(householdEditPaymentContext.sourceRecordId) } : {}),
           _pendingMutationId: mutationId
         };
         if (!newAmountValue.amountText) delete updatedCache[latestIndex].amountText;
+        if (currentLedger === 'home' && householdEditPaymentContext && householdEditPaymentContext.sourceRecordId) {
+          householdRememberSourceRecordAlias(householdEditPaymentContext.sourceRecordId, updatedCache[latestIndex], updatedCache, latestIndex);
+        }
         try {
           await saveLedgerCache(currentLedger, updatedCache);
         } catch (cacheError) {
@@ -3918,7 +4640,20 @@ ${deleteErr.message || deleteErr}`); return false; }
         const remaining = await getPendingMutations(currentLedger);
         const item = remaining.find(entry => entry.id === mutationId);
         if (!item) {
-          alert('✅ 修改成功：雲端已確認，本機帳目也已同步更新。');
+          if (paymentPlan && paymentPlan.action && paymentPlan.action !== 'none') {
+            try {
+              await householdExecuteEditPaymentPlan(paymentPlan);
+              if (paymentPlan.action === 'create-new' || paymentPlan.action === 'open-existing') {
+                alert(paymentPlan.action === 'open-existing' ? '✅ 原家庭支出已更新；沿用原 requestId 開啟電子票證選卡。' : '✅ 原家庭支出已更新；已使用原支出識別碼建立扣款交接，沒有新增第二筆家庭支出。');
+              } else if (paymentPlan.action === 'linepay') {
+                // 使用者明確選擇 Line Pay 才會進入既有導向；一般編輯不會重複開啟。
+              }
+            } catch (paymentError) {
+              alert('✅ 家庭原始明細已更新，但付款流程未啟動：' + (paymentError.message || paymentError) + '\n原始支出保留，沒有建立第二筆支出或重複扣款。');
+            }
+          } else {
+            alert('✅ 修改成功：雲端已確認，本機帳目也已同步更新。');
+          }
         } else if (item.status === 'failed') {
           alert('❌ 雲端明確拒絕這筆修改：' + (item.lastError || '請重新同步後再試。') + '\n本機已回復原帳目。');
         } else if (item.status === 'unknown') {
@@ -5093,7 +5828,7 @@ function embeddedTicketClearSourceRecordStatus(request) {
     const ledgerName = request.sourceLedger || (typeof currentLedger !== 'undefined' ? currentLedger : 'home');
     const key = getStoreKeyForLedger(ledgerName, 'myLedgerData');
     const rows = JSON.parse(localStorage.getItem(key) || '[]');
-    const record = rows.find(item => String(item._pendingMutationId || '') === String(request.sourceRecordId) || String(item.transitRequestId || '') === String(request.requestId));
+    const record = rows.find(item => String(item.transitSourceRecordId || '') === String(request.sourceRecordId) || String(item._pendingMutationId || '') === String(request.sourceRecordId) || String(item.transitRequestId || '') === String(request.requestId));
     if (record && (String(record.transitPaymentStatus || '') === 'cancelled' || String(record.transitRequestId || '') === String(request.requestId))) {
       delete record.transitRequestId;
       delete record.transitPaymentStatus;
@@ -5284,10 +6019,12 @@ function embeddedTicketMarkSourceRecordStatus(request, status, transactionId, re
       const key = getStoreKeyForLedger(ledgerName, 'myLedgerData');
       const rows = JSON.parse(localStorage.getItem(key) || '[]');
       const record = rows.find(item =>
+        String(item.transitSourceRecordId || '') === String(request.sourceRecordId) ||
         String(item._pendingMutationId || '') === String(request.sourceRecordId) ||
         String(item.transitRequestId || '') === String(request.requestId)
       );
       if (record) {
+        record.transitSourceRecordId = String(request.sourceRecordId);
         record.transitRequestId = String(request.requestId);
         record.transitPaymentStatus = status;
         if (transactionId) record.transitTransactionId = String(transactionId);
@@ -6393,10 +7130,12 @@ function embeddedTicketApplyFormalReceiptsToHousehold(snapshot) {
         }
         const cache = cacheByLedger[ledgerName];
         const row = cache.rows.find(item =>
+          String(item && item.transitSourceRecordId || '') === String(raw.sourceRecordId) ||
           String(item && item._pendingMutationId || '') === String(raw.sourceRecordId) ||
           String(item && item.transitRequestId || '') === String(requestId)
         );
         if (row) {
+          row.transitSourceRecordId = String(raw.sourceRecordId);
           row.transitRequestId = String(requestId);
           row.transitPaymentStatus = 'completed-api';
           row.transitTransactionId = receipt.transactionId;
